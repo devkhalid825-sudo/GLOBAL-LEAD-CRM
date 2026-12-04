@@ -16,7 +16,7 @@ export const CallRoomPage: React.FC = () => {
 
   if (started) {
     return (
-      <div className="fixed inset-0 z-50">
+      <div className="fixed inset-0 z-[100]">
         <CallRoom roomId={code} guestName={name} title="CRM Video Meeting" onLeave={leave} />
       </div>
     );

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../../api/client.js';
 import { UserDTO, CreateUserInput, UserRole } from '@lead-crm/shared';
-import { UserCog, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { UserCog, Plus, ShieldCheck, Trash2, Pencil } from 'lucide-react';
+import { useAuth } from '../../auth/AuthProvider.js';
+import { fmtAgo, fmtDuration } from '../../lib/duration.js';
 import {
   Card,
   Button,
@@ -11,7 +13,30 @@ import {
   Pill,
 } from '../../components/ui/index.js';
 
+const ROLE_OPTIONS: Array<{ value: UserRole; label: string }> = [
+  { value: 'admin', label: 'Admin' },
+  { value: 'manager', label: 'Manager' },
+  { value: 'sales', label: 'Sales' },
+  { value: 'viewer', label: 'Viewer' },
+  { value: 'client', label: 'Client' },
+];
+
 export const UsersPage: React.FC = () => {
+  const { user: me } = useAuth();
+  const [presence, setPresence] = useState<Record<string, any>>({});
+  const [now, setNow] = useState(Date.now());
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [savingRoleId, setSavingRoleId] = useState<string | null>(null);
+
+  // Edit user modal
+  const [editUser, setEditUser] = useState<UserDTO | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editRole, setEditRole] = useState<UserRole>('sales');
+  const [editPassword, setEditPassword] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
   const [users, setUsers] = useState<UserDTO[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -36,9 +61,81 @@ export const UsersPage: React.FC = () => {
     }
   };
 
+  const fetchPresence = async () => {
+    try {
+      const d: any = await api.get('/users/team-performance');
+      const data = d?.members ? d : d?.data;
+      if (data?.members) setPresence(Object.fromEntries(data.members.map((m: any) => [m.id, m])));
+    } catch {
+      /* presence is optional */
+    }
+  };
+
   useEffect(() => {
     fetchUsers();
+    fetchPresence();
+    const poll = setInterval(fetchPresence, 30000);
+    const tick = setInterval(() => setNow(Date.now()), 15000);
+    return () => {
+      clearInterval(poll);
+      clearInterval(tick);
+    };
   }, []);
+
+  const flash = (type: 'ok' | 'err', text: string) => {
+    setNotice({ type, text });
+    setTimeout(() => setNotice(null), 4500);
+  };
+
+  const handleChangeRole = async (u: UserDTO, newRole: UserRole) => {
+    if (newRole === u.role) return;
+    if (!confirm(`Change ${u.name}'s role from "${u.role}" to "${newRole}"?\n\nThe new permissions apply the next time they sign in.`)) return;
+    setSavingRoleId(u.id);
+    try {
+      await api.patch(`/users/${u.id}`, { role: newRole });
+      flash('ok', `${u.name} is now ${newRole}.`);
+      await fetchUsers();
+    } catch (err: unknown) {
+      flash('err', err instanceof Error ? err.message : 'Could not change role');
+    } finally {
+      setSavingRoleId(null);
+    }
+  };
+
+  const openEdit = (u: UserDTO) => {
+    setEditUser(u);
+    setEditName(u.name);
+    setEditEmail(u.email);
+    setEditRole(u.role as UserRole);
+    setEditPassword('');
+    setEditError(null);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editUser) return;
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      const body: Record<string, unknown> = {};
+      if (editName.trim() !== editUser.name) body.name = editName.trim();
+      if (editEmail.trim().toLowerCase() !== editUser.email.toLowerCase()) body.email = editEmail.trim();
+      if (editRole !== editUser.role) body.role = editRole;
+      if (editPassword) body.password = editPassword;
+      if (Object.keys(body).length === 0) {
+        setEditUser(null);
+        return;
+      }
+      await api.patch(`/users/${editUser.id}`, body);
+      setEditUser(null);
+      flash('ok', 'Team member updated.');
+      fetchUsers();
+    } catch (err: unknown) {
+      setEditError(err instanceof Error ? err.message : 'Update failed');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,7 +168,7 @@ export const UsersPage: React.FC = () => {
       await api.patch(`/users/${user.id}`, { active: !user.active });
       fetchUsers();
     } catch (err: unknown) {
-      alert(`Error updating user: ${err instanceof Error ? err.message : String(err)}`);
+      flash('err', err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -81,7 +178,7 @@ export const UsersPage: React.FC = () => {
       await api.delete(`/users/${user.id}`);
       fetchUsers();
     } catch (err: unknown) {
-      alert(`Error deleting user: ${err instanceof Error ? err.message : String(err)}`);
+      flash('err', err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -112,6 +209,17 @@ export const UsersPage: React.FC = () => {
         </Button>
       </div>
 
+      {notice && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs flex items-center justify-between ${
+            notice.type === 'ok' ? 'border-emerald-500/30 bg-emerald-500/10 text-tx' : 'border-red-500/30 bg-red-500/10 text-red-400'
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button onClick={() => setNotice(null)} className="text-tx-subtle hover:text-tx">✕</button>
+        </div>
+      )}
+
       {/* Users Table */}
       <Card className="p-6 space-y-4">
         <div className="pb-3 border-b border-border">
@@ -132,6 +240,7 @@ export const UsersPage: React.FC = () => {
                 <tr className="border-b border-border text-tx-subtle text-[11px]">
                   <th className="py-2.5 px-3 font-medium">User</th>
                   <th className="py-2.5 px-3 font-medium">Email</th>
+                  <th className="py-2.5 px-3 font-medium">Presence</th>
                   <th className="py-2.5 px-3 font-medium">Role</th>
                   <th className="py-2.5 px-3 font-medium">2FA Status</th>
                   <th className="py-2.5 px-3 font-medium">Account Status</th>
@@ -150,9 +259,45 @@ export const UsersPage: React.FC = () => {
                     </td>
                     <td className="py-3 px-3 font-mono text-tx-muted">{u.email}</td>
                     <td className="py-3 px-3">
-                      <Pill active={u.role === 'admin'} className="text-[10px] uppercase font-mono py-0 px-2">
-                        {u.role}
-                      </Pill>
+                      {(() => {
+                        const p = presence[u.id];
+                        if (p?.isOnline) {
+                          const secs = p.onlineSince ? Math.round((now - new Date(p.onlineSince).getTime()) / 1000) : p.onlineForSeconds;
+                          return (
+                            <div>
+                              <span className="flex items-center gap-1.5 text-emerald-500 font-semibold">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Online
+                              </span>
+                              <span className="text-[10px] text-tx-muted">for {fmtDuration(secs)}</span>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div>
+                            <span className="flex items-center gap-1.5 text-tx-muted font-semibold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-zinc-500" /> Offline
+                            </span>
+                            <span className="text-[10px] text-tx-subtle">{p?.lastSeenAt ? `seen ${fmtAgo(p.lastSeenAt, now)}` : 'never seen'}</span>
+                          </div>
+                        );
+                      })()}
+                    </td>
+                    <td className="py-3 px-3">
+                      <select
+                        value={u.role}
+                        disabled={u.id === me?.id || savingRoleId === u.id}
+                        onChange={(e) => handleChangeRole(u, e.target.value as UserRole)}
+                        title={u.id === me?.id ? 'You cannot change your own role' : 'Change role'}
+                        className={`text-[11px] uppercase font-mono font-semibold rounded-full px-3 py-1 border cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 focus:outline-none ${
+                          u.role === 'admin' ? 'bg-tx text-canvas border-tx' : 'bg-surface-2 text-tx border-border'
+                        }`}
+                      >
+                        {ROLE_OPTIONS.map((r) => (
+                          <option key={r.value} value={r.value} className="bg-surface-1 text-tx">
+                            {r.label}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                     <td className="py-3 px-3">
                       {u.twoFactorEnabled ? (
@@ -174,9 +319,17 @@ export const UsersPage: React.FC = () => {
                     </td>
                     <td className="py-3 px-3 text-right">
                       <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => openEdit(u)}
+                          className="p-1.5 text-tx-subtle hover:text-tx rounded transition"
+                          title="Edit name, email, role or password"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
                         <Button
                           variant="ghost"
                           size="sm"
+                          disabled={u.id === me?.id}
                           onClick={() => handleToggleActive(u)}
                         >
                           {u.active ? 'Deactivate' : 'Activate'}
@@ -197,6 +350,40 @@ export const UsersPage: React.FC = () => {
           </div>
         )}
       </Card>
+
+      {/* Edit User Modal */}
+      <Modal isOpen={!!editUser} onClose={() => setEditUser(null)} title={`Edit ${editUser?.name || 'member'}`}>
+        {editError && <div className="p-3 mb-4 text-xs rounded-xl border border-red-500/30 bg-red-500/10 text-red-400">{editError}</div>}
+        <form onSubmit={handleSaveEdit} className="space-y-4">
+          <Input label="Full name" required value={editName} onChange={(e) => setEditName(e.target.value)} />
+          <Input type="email" label="Email" required value={editEmail} onChange={(e) => setEditEmail(e.target.value)} />
+          <Select
+            label="Role & permissions"
+            value={editRole}
+            disabled={editUser?.id === me?.id}
+            onChange={(e) => setEditRole(e.target.value as UserRole)}
+          >
+            <option value="sales">Sales (own leads, calls, email, chat)</option>
+            <option value="manager">Manager (all team leads, assign, reports)</option>
+            <option value="viewer">Viewer (read-only)</option>
+            <option value="admin">Administrator (full access, console, keys)</option>
+            <option value="client">Client (portal only)</option>
+          </Select>
+          <Input
+            type="password"
+            label="New password (optional)"
+            minLength={8}
+            placeholder="Leave empty to keep current password"
+            value={editPassword}
+            onChange={(e) => setEditPassword(e.target.value)}
+          />
+          {editUser?.id === me?.id && <p className="text-[11px] text-tx-subtle">You cannot change your own role here.</p>}
+          <div className="pt-4 flex items-center justify-end gap-3 border-t border-border">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setEditUser(null)}>Cancel</Button>
+            <Button type="submit" variant="primary" size="sm" loading={savingEdit}>Save changes</Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Add User Modal */}
       <Modal

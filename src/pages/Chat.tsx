@@ -1,41 +1,158 @@
-import { CallRoom } from '../components/call/CallRoom.js';
-import { newRoomCode, roomCodeFromUrl, roomUrl as buildRoomUrl } from '../lib/socketBase.js';
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
-import { api, getAccessToken } from '../api/client.js';
-import { useAuth } from '../auth/AuthProvider.js';
 import {
-  MessageSquare,
-  Send,
   Hash,
   Plus,
   ChevronLeft,
   Mic,
-  Square,
   Trash2,
-  Edit2,
+  Pencil,
   Smile,
-  CheckCheck,
+  Reply,
+  Pin,
+  PinOff,
+  Users,
+  Search,
   X,
-  Check,
-  Volume2,
   Paperclip,
   FileText,
   Image as ImageIcon,
   Phone,
   Video,
   Download,
-  ExternalLink,
   PhoneCall,
   AlertCircle,
-  MoreVertical,
+  SendHorizontal,
+  MessageSquare,
+  CornerUpRight,
+  Square,
 } from 'lucide-react';
-import { Card, Button, Input, Modal } from '../components/ui/index.js';
+import { api, getAccessToken } from '../api/client.js';
+import { useAuth } from '../auth/AuthProvider.js';
+import { Button, Input, Modal } from '../components/ui/index.js';
 import { VoiceNotePlayer } from '../components/timeline/VoiceNoteRecorder.js';
 import { PhoneDialerModal } from '../components/leads/PhoneDialerModal.js';
+import { CallRoom } from '../components/call/CallRoom.js';
+import { getSocketBase, newRoomCode, roomCodeFromUrl, roomUrl as buildRoomUrl } from '../lib/socketBase.js';
 
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '🔥', '🚀', '🎉', '👏', '💯', '🤝', '📞', '💬', '💼', '⚡', '🏢', '🎯', '✨', '🙏', '🙌', '😍', '🤩'];
-const REACTION_EMOJIS = ['👍', '❤️', '😂', '🔥', '🚀', '🎉'];
+const REACTION_EMOJIS = ['👍', '❤️', '😂', '🔥', '🚀', '🎉', '👀', '✅'];
+
+/* ---------- helpers ---------- */
+
+const hueFor = (s: string) => {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+  return h;
+};
+const nameColor = (id: string) => `hsl(${hueFor(id)} 70% 68%)`;
+const avatarBg = (id: string) => `hsl(${hueFor(id)} 55% 38%)`;
+
+const Avatar: React.FC<{ id: string; name: string; size?: number }> = ({ id, name, size = 40 }) => (
+  <div
+    className="rounded-full flex items-center justify-center font-bold text-white flex-shrink-0 select-none"
+    style={{ width: size, height: size, background: avatarBg(id || name), fontSize: size * 0.4 }}
+  >
+    {(name || '?').charAt(0).toUpperCase()}
+  </div>
+);
+
+/** Tiny safe markdown: ```code```, `code`, **bold**, *italic*, links and @mentions. */
+function renderRich(text: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  const regex = /(```[\s\S]+?```|`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|https?:\/\/[^\s<]+|@[\w.-]+)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let key = 0;
+  while ((m = regex.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    const t = m[0];
+    if (t.startsWith('```')) {
+      out.push(
+        <pre key={key++} className="my-1 p-2.5 rounded-lg bg-black/40 border border-border text-[12px] font-mono overflow-x-auto whitespace-pre-wrap">
+          {t.slice(3, -3).replace(/^\n/, '')}
+        </pre>
+      );
+    } else if (t.startsWith('`')) {
+      out.push(
+        <code key={key++} className="px-1 py-0.5 rounded bg-black/40 border border-border text-[12px] font-mono">
+          {t.slice(1, -1)}
+        </code>
+      );
+    } else if (t.startsWith('**')) {
+      out.push(<strong key={key++}>{t.slice(2, -2)}</strong>);
+    } else if (t.startsWith('*')) {
+      out.push(<em key={key++}>{t.slice(1, -1)}</em>);
+    } else if (t.startsWith('http')) {
+      out.push(
+        <a key={key++} href={t} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:underline break-all">
+          {t}
+        </a>
+      );
+    } else {
+      out.push(
+        <span key={key++} className="px-1 rounded bg-indigo-500/20 text-indigo-300 font-medium">
+          {t}
+        </span>
+      );
+    }
+    last = m.index + t.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+interface ParsedBody {
+  voice?: { audio: string; duration?: number };
+  doc?: { name: string; size?: string; data: string };
+  img?: { name?: string; data: string; caption?: string };
+  meet?: { title?: string; link: string; startedBy?: string; callMode?: 'voice' | 'video' };
+}
+
+function parseBody(body: any): ParsedBody {
+  const r: ParsedBody = {};
+  if (typeof body !== 'string') return r;
+  if (body.startsWith('{')) {
+    try {
+      const p = JSON.parse(body);
+      if (p.type === 'voice') r.voice = p;
+      if (p.type === 'document') r.doc = p;
+      if (p.type === 'image') r.img = p;
+      if (p.type === 'meet_invite') r.meet = p;
+    } catch {
+      /* plain text that starts with { */
+    }
+  } else if (body.startsWith('data:audio')) {
+    r.voice = { audio: body, duration: 15 };
+  }
+  return r;
+}
+
+const isSpecial = (p: ParsedBody) => !!(p.voice || p.doc || p.img || p.meet);
+
+/** Short text used in reply previews / pinned list */
+function previewText(m: any): string {
+  const p = parseBody(m.body);
+  if (p.voice) return '🎤 Voice message';
+  if (p.doc) return `📄 ${p.doc.name}`;
+  if (p.img) return '🖼️ Photo';
+  if (p.meet) return `📞 ${p.meet.title || 'Call'}`;
+  return String(m.body || '').slice(0, 120);
+}
+
+const dayLabel = (iso: string) => {
+  const d = new Date(iso);
+  const today = new Date();
+  const y = new Date();
+  y.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === y.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+};
+
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/* ---------- page ---------- */
 
 export const ChatPage: React.FC = () => {
   const { user } = useAuth();
@@ -46,65 +163,66 @@ export const ChatPage: React.FC = () => {
   const [socket, setSocket] = useState<Socket | null>(null);
   const [mobileShowChat, setMobileShowChat] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [channelSearch, setChannelSearch] = useState('');
 
-  // Attachment Menu & Hidden File Inputs
+  // right panel + message search
+  const [showRight, setShowRight] = useState(true);
+  const [rightTab, setRightTab] = useState<'members' | 'pinned'>('members');
+  const [msgSearch, setMsgSearch] = useState('');
+  const [showMsgSearch, setShowMsgSearch] = useState(false);
+
+  // presence & typing
+  const [onlineUsers, setOnlineUsers] = useState<Record<string, string>>({});
+  const [typing, setTyping] = useState<Record<string, string>>({});
+  const typingTimers = useRef<Record<string, any>>({});
+  const myTypingTimer = useRef<any>(null);
+
+  // composer / message actions
+  const [replyTo, setReplyTo] = useState<any | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editMsgText, setEditMsgText] = useState('');
+  const [reactPickerFor, setReactPickerFor] = useState<string | null>(null);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showAttachmentMenu, setShowAttachmentMenu] = useState(false);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+
   const docInputRef = useRef<HTMLInputElement>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const activeIdRef = useRef<string | null>(null);
 
-  // Softphone Dialer Modal
+  // calls & dialer
   const [showPhoneDialer, setShowPhoneDialer] = useState(false);
+  const [activeCall, setActiveCall] = useState<{ mode: 'voice' | 'video'; roomCode: string; title: string } | null>(null);
 
-  // In-CRM WebRTC Calling State (Voice or Video CRM-to-CRM)
-  const [activeCall, setActiveCall] = useState<{
-    isOpen: boolean;
-    mode: 'voice' | 'video';
-    roomCode: string;
-    roomUrl: string;
-    title: string;
-  } | null>(null);
-
-  // Edit Thread Name Modal
+  // thread modals
   const [showEditThreadModal, setShowEditThreadModal] = useState(false);
   const [editThreadName, setEditThreadName] = useState('');
   const [savingThreadName, setSavingThreadName] = useState(false);
-
-  // Delete Thread Confirmation Modal
   const [showDeleteThreadModal, setShowDeleteThreadModal] = useState(false);
   const [deletingThread, setDeletingThread] = useState(false);
-
-  // New Channel Modal
   const [showNewModal, setShowNewModal] = useState(false);
   const [channelName, setChannelName] = useState('');
   const [creatingChannel, setCreatingChannel] = useState(false);
 
-  // Edit Message State
-  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
-  const [editMsgText, setEditMsgText] = useState('');
-  const [savingEdit, setSavingEdit] = useState(false);
-
-  // Emoji Popover
-  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-
-  // Message Reactions Map: msgId -> array of emojis
-  const [messageReactions, setMessageReactions] = useState<Record<string, string[]>>({});
-
-  // Voice Note Recording State
+  // voice note
   const [isRecording, setIsRecording] = useState(false);
   const [recordingDuration, setRecordingDuration] = useState(0);
+  const durationRef = useRef(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<any>(null);
 
+  const isAdmin = user?.role === 'admin';
+
+  /* ---- data ---- */
   const fetchConversations = async () => {
     try {
       const res: any = await api.get('/conversations');
       const list = Array.isArray(res) ? res : res?.data || [];
       setConversations(list);
-      if (list.length > 0 && !activeConv) {
-        setActiveConv(list[0]);
-      }
+      setActiveConv((curr: any) => curr || list[0] || null);
     } catch (err) {
       console.error(err);
     }
@@ -113,54 +231,79 @@ export const ChatPage: React.FC = () => {
   const fetchMessages = async (convId: string) => {
     try {
       const res: any = await api.get(`/conversations/${convId}/messages`);
-      const list = Array.isArray(res) ? res : res?.data || [];
-      setMessages(list);
+      setMessages(Array.isArray(res) ? res : res?.data || []);
     } catch (err) {
       console.error(err);
     }
   };
 
   useEffect(() => {
+    activeIdRef.current = activeConv?.id || null;
+  }, [activeConv]);
+
+  useEffect(() => {
     fetchConversations();
 
-    const token = getAccessToken();
-    const rawBase = import.meta.env.VITE_API_URL ? String(import.meta.env.VITE_API_URL).trim().replace(/\/$/, '') : '';
-    let socketBase = rawBase.endsWith('/api') ? rawBase.slice(0, -4) : rawBase;
-    if (typeof window !== 'undefined' && window.location.protocol === 'https:' && socketBase.startsWith('http://')) {
-      socketBase = socketBase.replace(/^http:\/\//, 'https://');
-    }
-    const chatSocket = io(`${socketBase}/chat`, {
-      auth: { token },
+    const chatSocket = io(`${getSocketBase()}/chat`, {
+      auth: { token: getAccessToken() },
       transports: ['websocket', 'polling'],
     });
 
-    chatSocket.on('connect', () => {
-      setIsConnected(true);
-    });
-
-    chatSocket.on('disconnect', () => {
-      setIsConnected(false);
-    });
+    chatSocket.on('connect', () => setIsConnected(true));
+    chatSocket.on('disconnect', () => setIsConnected(false));
 
     chatSocket.on('new_message', (msg: any) => {
-      setMessages((prev) => [...prev, msg]);
+      if (msg.conversationId !== activeIdRef.current) return;
+      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      setTyping((t) => {
+        const next = { ...t };
+        delete next[msg.senderId];
+        return next;
+      });
     });
-
     chatSocket.on('message_updated', (updated: any) => {
       setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
     });
-
     chatSocket.on('message_deleted', (data: { messageId: string }) => {
       setMessages((prev) => prev.filter((m) => m.id !== data.messageId));
     });
-
     chatSocket.on('conversation_deleted', (data: { conversationId: string }) => {
       setConversations((prev) => prev.filter((c) => c.id !== data.conversationId));
       setActiveConv((curr: any) => (curr?.id === data.conversationId ? null : curr));
     });
 
-    setSocket(chatSocket);
+    chatSocket.on('presence_list', (list: Array<{ userId: string; name: string }>) => {
+      setOnlineUsers(Object.fromEntries(list.map((u) => [u.userId, u.name])));
+    });
+    chatSocket.on('presence', (p: { userId: string; name?: string; status: string }) => {
+      setOnlineUsers((prev) => {
+        const next = { ...prev };
+        if (p.status === 'online') next[p.userId] = p.name || next[p.userId] || 'Member';
+        else delete next[p.userId];
+        return next;
+      });
+    });
+    chatSocket.on('typing', (d: { userId: string; userName: string; isTyping: boolean }) => {
+      clearTimeout(typingTimers.current[d.userId]);
+      if (d.isTyping) {
+        setTyping((t) => ({ ...t, [d.userId]: d.userName }));
+        typingTimers.current[d.userId] = setTimeout(() => {
+          setTyping((t) => {
+            const next = { ...t };
+            delete next[d.userId];
+            return next;
+          });
+        }, 4000);
+      } else {
+        setTyping((t) => {
+          const next = { ...t };
+          delete next[d.userId];
+          return next;
+        });
+      }
+    });
 
+    setSocket(chatSocket);
     return () => {
       chatSocket.disconnect();
     };
@@ -168,124 +311,70 @@ export const ChatPage: React.FC = () => {
 
   useEffect(() => {
     if (activeConv) {
+      setReplyTo(null);
+      setEditingMsgId(null);
+      setTyping({});
       fetchMessages(activeConv.id);
-      if (socket) {
-        socket.emit('join_conversation', activeConv.id);
-      }
+      socket?.emit('join_conversation', activeConv.id);
+    } else {
+      setMessages([]);
     }
-  }, [activeConv, socket]);
+  }, [activeConv?.id, socket]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages.length, activeConv?.id]);
 
-  // Voice Note Recording
-  const startVoiceRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      audioChunksRef.current = [];
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
+  /* ---- sending ---- */
+  const emitTyping = (isTyping: boolean) => {
+    if (activeConv) socket?.emit('typing', { conversationId: activeConv.id, isTyping });
+  };
 
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) audioChunksRef.current.push(event.data);
-      };
-
-      mediaRecorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        stream.getTracks().forEach((track) => track.stop());
-
-        if (audioBlob.size > 0 && activeConv) {
-          const reader = new FileReader();
-          reader.readAsDataURL(audioBlob);
-          reader.onloadend = async () => {
-            const base64Audio = reader.result as string;
-            const payload = JSON.stringify({
-              type: 'voice',
-              audio: base64Audio,
-              duration: recordingDuration || 5,
-            });
-            try {
-              await api.post(`/conversations/${activeConv.id}/messages`, { body: payload });
-            } catch (err) {
-              console.error(err);
-            }
-          };
-        }
-      };
-
-      mediaRecorder.start();
-      setIsRecording(true);
-      setRecordingDuration(0);
-      timerRef.current = setInterval(() => {
-        setRecordingDuration((p) => p + 1);
-      }, 1000);
-    } catch (err: any) {
-      alert('Microphone access denied: ' + err.message);
+  const onComposerChange = (v: string) => {
+    setNewMsg(v);
+    emitTyping(true);
+    clearTimeout(myTypingTimer.current);
+    myTypingTimer.current = setTimeout(() => emitTyping(false), 2000);
+    const el = composerRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = Math.min(el.scrollHeight, 160) + 'px';
     }
   };
 
-  const stopVoiceRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-      if (timerRef.current) clearInterval(timerRef.current);
-    }
-  };
-
-  const cancelVoiceRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      audioChunksRef.current = [];
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-      if (timerRef.current) clearInterval(timerRef.current);
-    }
-  };
-
-  // Text Message Sending
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newMsg.trim() || !activeConv) return;
-
+  const sendText = async () => {
     const bodyText = newMsg.trim();
+    if (!bodyText || !activeConv) return;
     setNewMsg('');
     setShowEmojiPicker(false);
     setShowAttachmentMenu(false);
-
+    emitTyping(false);
+    if (composerRef.current) composerRef.current.style.height = 'auto';
+    const reply = replyTo;
+    setReplyTo(null);
     try {
-      await api.post(`/conversations/${activeConv.id}/messages`, {
-        body: bodyText,
-      });
+      await api.post(`/conversations/${activeConv.id}/messages`, { body: bodyText, replyToId: reply?.id });
     } catch (err: any) {
       alert(err.message);
+      setNewMsg(bodyText);
     }
   };
 
-  // Document & File Upload
+  const postRaw = async (payload: any) => {
+    if (!activeConv) return;
+    await api.post(`/conversations/${activeConv.id}/messages`, { body: JSON.stringify(payload) });
+  };
+
   const handleFileAttachment = (e: React.ChangeEvent<HTMLInputElement>, fileKind: 'document' | 'image') => {
     const file = e.target.files?.[0];
     if (!file || !activeConv) return;
     setShowAttachmentMenu(false);
-
-    const sizeStr =
-      file.size > 1024 * 1024
-        ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
-        : `${Math.round(file.size / 1024)} KB`;
-
+    const sizeStr = file.size > 1024 * 1024 ? `${(file.size / (1024 * 1024)).toFixed(1)} MB` : `${Math.round(file.size / 1024)} KB`;
     const reader = new FileReader();
     reader.readAsDataURL(file);
     reader.onloadend = async () => {
-      const base64Data = reader.result as string;
-      const payload = JSON.stringify({
-        type: fileKind,
-        name: file.name,
-        size: sizeStr,
-        mimeType: file.type,
-        data: base64Data,
-      });
-
       try {
-        await api.post(`/conversations/${activeConv.id}/messages`, { body: payload });
+        await postRaw({ type: fileKind, name: file.name, size: sizeStr, mimeType: file.type, data: reader.result as string });
       } catch (err: any) {
         alert(`File share failed: ${err.message}`);
       }
@@ -293,115 +382,87 @@ export const ChatPage: React.FC = () => {
     e.target.value = '';
   };
 
-  // CRM-to-CRM Internal Audio or Video Call Launcher
-  const handleStartInternalCall = async (mode: 'voice' | 'video') => {
+  /* ---- voice note ---- */
+  const startVoiceRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioChunksRef.current = [];
+      const rec = new MediaRecorder(stream);
+      mediaRecorderRef.current = rec;
+      rec.ondataavailable = (ev) => ev.data.size > 0 && audioChunksRef.current.push(ev.data);
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        if (blob.size > 0 && activeConv) {
+          const reader = new FileReader();
+          reader.readAsDataURL(blob);
+          reader.onloadend = () => postRaw({ type: 'voice', audio: reader.result as string, duration: durationRef.current || 5 }).catch(console.error);
+        }
+      };
+      rec.start();
+      setIsRecording(true);
+      durationRef.current = 0;
+      setRecordingDuration(0);
+      timerRef.current = setInterval(() => {
+        durationRef.current += 1;
+        setRecordingDuration(durationRef.current);
+      }, 1000);
+    } catch (err: any) {
+      alert('Microphone access denied: ' + err.message);
+    }
+  };
+  const stopVoiceRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+      clearInterval(timerRef.current);
+    }
+  };
+  const cancelVoiceRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      audioChunksRef.current = [];
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+      clearInterval(timerRef.current);
+    }
+  };
+  const formatSec = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+  /* ---- calls ---- */
+  const startCall = async (mode: 'voice' | 'video') => {
     if (!activeConv) return;
     setShowAttachmentMenu(false);
     const roomCode = newRoomCode();
-    const roomUrl = buildRoomUrl(roomCode);
-    const callTitle =
-      mode === 'voice'
-        ? `📞 CRM Voice Call: ${activeConv.name || 'Team'}`
-        : `📹 Strategy Meeting: ${activeConv.name || 'Team'}`;
-
-    // Open In-CRM Live Calling Modal immediately
-    setActiveCall({
-      isOpen: true,
-      mode,
-      roomCode,
-      roomUrl,
-      title: callTitle,
-    });
-
-    const payload = JSON.stringify({
-      type: 'meet_invite',
-      callMode: mode,
-      title: callTitle,
-      link: roomUrl,
-      roomCode,
-      startedBy: user?.name || 'CRM Team',
-      startedAt: new Date().toISOString(),
-    });
-
+    const link = buildRoomUrl(roomCode);
+    const title = mode === 'voice' ? `📞 Voice call in #${activeConv.name || 'thread'}` : `📹 Video meeting in #${activeConv.name || 'thread'}`;
+    setActiveCall({ mode, roomCode, title });
     try {
-      await api.post(`/conversations/${activeConv.id}/messages`, { body: payload });
-    } catch {}
-  };
-
-  const handleJoinInternalCall = (url: string, title?: string, mode?: 'voice' | 'video') => {
-    setActiveCall({
-      isOpen: true,
-      mode: mode || 'video',
-      roomCode: roomCodeFromUrl(url),
-      roomUrl: url,
-      title: title || 'Live CRM Session',
-    });
-  };
-
-  // Save renamed thread
-  const handleSaveThreadName = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeConv || !editThreadName.trim()) return;
-    setSavingThreadName(true);
-    try {
-      const res: any = await api.patch(`/conversations/${activeConv.id}`, {
-        name: editThreadName.trim(),
-      });
-      const updated = res?.data || res;
-      setActiveConv(updated);
-      setConversations((prev) => prev.map((c) => (c.id === activeConv.id ? updated : c)));
-      setShowEditThreadModal(false);
-    } catch (err: any) {
-      alert(`Rename thread failed: ${err.message}`);
-    } finally {
-      setSavingThreadName(false);
+      await postRaw({ type: 'meet_invite', callMode: mode, title, link, roomCode, startedBy: user?.name || 'CRM Team', startedAt: new Date().toISOString() });
+    } catch {
+      /* call still works */
     }
   };
+  const joinCall = (url: string, title?: string, mode?: 'voice' | 'video') =>
+    setActiveCall({ mode: mode || 'video', roomCode: roomCodeFromUrl(url), title: title || 'Live CRM Session' });
 
-  // Delete entire conversation thread
-  const handleDeleteThread = async () => {
-    if (!activeConv) return;
-    setDeletingThread(true);
+  /* ---- message actions ---- */
+  const canModify = (m: any) => m.senderId === user?.id || isAdmin;
+
+  const saveEdit = async (msgId: string) => {
+    const text = editMsgText.trim();
+    if (!text || !activeConv) return;
     try {
-      await api.delete(`/conversations/${activeConv.id}`);
-      const remaining = conversations.filter((c) => c.id !== activeConv.id);
-      setConversations(remaining);
-      setActiveConv(remaining.length > 0 ? remaining[0] : null);
-      setMessages([]);
-      setShowDeleteThreadModal(false);
-    } catch (err: any) {
-      alert(`Delete thread failed: ${err.message}`);
-    } finally {
-      setDeletingThread(false);
-    }
-  };
-
-  // Edit Message
-  const handleStartEdit = (msg: any) => {
-    setEditingMsgId(msg.id);
-    setEditMsgText(msg.body);
-  };
-
-  const handleSaveEdit = async (msgId: string) => {
-    if (!editMsgText.trim() || !activeConv) return;
-    setSavingEdit(true);
-    try {
-      const res: any = await api.patch(`/conversations/${activeConv.id}/messages/${msgId}`, {
-        body: editMsgText.trim(),
-      });
+      const res: any = await api.patch(`/conversations/${activeConv.id}/messages/${msgId}`, { body: text });
       const updated = res?.data || res;
       setMessages((prev) => prev.map((m) => (m.id === msgId ? updated : m)));
       setEditingMsgId(null);
     } catch (err: any) {
       alert(`Edit failed: ${err.message}`);
-    } finally {
-      setSavingEdit(false);
     }
   };
 
-  // Delete Message
-  const handleDeleteMessage = async (msgId: string) => {
-    if (!activeConv) return;
+  const deleteMessage = async (msgId: string) => {
+    if (!activeConv || !window.confirm('Delete this message?')) return;
     try {
       await api.delete(`/conversations/${activeConv.id}/messages/${msgId}`);
       setMessages((prev) => prev.filter((m) => m.id !== msgId));
@@ -410,32 +471,82 @@ export const ChatPage: React.FC = () => {
     }
   };
 
-  // Emoji Reaction
-  const handleToggleReaction = (msgId: string, emoji: string) => {
-    setMessageReactions((prev) => {
-      const current = prev[msgId] || [];
-      const updated = current.includes(emoji)
-        ? current.filter((e) => e !== emoji)
-        : [...current, emoji];
-      return { ...prev, [msgId]: updated };
-    });
+  const toggleReaction = async (msgId: string, emoji: string) => {
+    if (!activeConv) return;
+    setReactPickerFor(null);
+    try {
+      const res: any = await api.post(`/conversations/${activeConv.id}/messages/${msgId}/reactions`, { emoji });
+      const updated = res?.data || res;
+      setMessages((prev) => prev.map((m) => (m.id === msgId ? updated : m)));
+    } catch (err: any) {
+      alert(`Reaction failed (has the backend been updated?): ${err.message}`);
+    }
   };
 
-  const handleCreateChannel = async (e: React.FormEvent) => {
+  const togglePin = async (msgId: string) => {
+    if (!activeConv) return;
+    try {
+      const res: any = await api.post(`/conversations/${activeConv.id}/messages/${msgId}/pin`, {});
+      const updated = res?.data || res;
+      setMessages((prev) => prev.map((m) => (m.id === msgId ? updated : m)));
+    } catch (err: any) {
+      alert(`Pin failed: ${err.message}`);
+    }
+  };
+
+  const jumpTo = (id: string) => {
+    document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightId(id);
+    setTimeout(() => setHighlightId(null), 1800);
+  };
+
+  /* ---- threads ---- */
+  const saveThreadName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeConv || !editThreadName.trim()) return;
+    setSavingThreadName(true);
+    try {
+      const res: any = await api.patch(`/conversations/${activeConv.id}`, { name: editThreadName.trim() });
+      const updated = res?.data || res;
+      setActiveConv(updated);
+      setConversations((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setShowEditThreadModal(false);
+    } catch (err: any) {
+      alert(`Rename failed: ${err.message}`);
+    } finally {
+      setSavingThreadName(false);
+    }
+  };
+
+  const deleteThread = async () => {
+    if (!activeConv) return;
+    setDeletingThread(true);
+    try {
+      await api.delete(`/conversations/${activeConv.id}`);
+      const remaining = conversations.filter((c) => c.id !== activeConv.id);
+      setConversations(remaining);
+      setActiveConv(remaining[0] || null);
+      setMessages([]);
+      setShowDeleteThreadModal(false);
+    } catch (err: any) {
+      alert(`Delete failed: ${err.message}`);
+    } finally {
+      setDeletingThread(false);
+    }
+  };
+
+  const createChannel = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!channelName.trim()) return;
     setCreatingChannel(true);
-
     try {
-      const res: any = await api.post('/conversations', {
-        type: 'channel',
-        name: channelName.trim(),
-      });
+      const res: any = await api.post('/conversations', { type: 'channel', name: channelName.trim().toLowerCase().replace(/\s+/g, '-') });
       const conv = res?.data || res;
       setShowNewModal(false);
       setChannelName('');
       setConversations((prev) => [conv, ...prev]);
       setActiveConv(conv);
+      setMobileShowChat(true);
     } catch (err: any) {
       alert(err.message);
     } finally {
@@ -443,701 +554,689 @@ export const ChatPage: React.FC = () => {
     }
   };
 
-  const formatSec = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  /* ---- derived ---- */
+  const filteredConvs = conversations.filter((c) => !channelSearch || (c.name || '').toLowerCase().includes(channelSearch.toLowerCase()));
+  const dms = filteredConvs.filter((c) => c.type === 'direct');
+  const channels = filteredConvs.filter((c) => c.type !== 'direct');
+
+  const visibleMessages = useMemo(() => {
+    if (!msgSearch.trim()) return messages;
+    const q = msgSearch.toLowerCase();
+    return messages.filter((m) => previewText(m).toLowerCase().includes(q) || (m.senderName || '').toLowerCase().includes(q));
+  }, [messages, msgSearch]);
+
+  const pinned = messages.filter((m) => m.pinned);
+  const typingNames = Object.entries(typing)
+    .filter(([id]) => id !== user?.id)
+    .map(([, n]) => n);
+  const onlineList = Object.entries(onlineUsers);
+
+  const ConvButton: React.FC<{ conv: any }> = ({ conv }) => {
+    const sel = activeConv?.id === conv.id;
+    return (
+      <button
+        onClick={() => {
+          setActiveConv(conv);
+          setMobileShowChat(true);
+        }}
+        className={`w-full text-left px-2.5 py-1.5 rounded-md text-[13px] flex items-center gap-2 transition ${
+          sel ? 'bg-white/10 text-tx font-semibold' : 'text-tx-muted hover:bg-white/5 hover:text-tx'
+        }`}
+      >
+        {conv.type === 'direct' ? (
+          <span className="w-5 h-5 rounded-full text-[10px] font-bold text-white flex items-center justify-center" style={{ background: avatarBg(conv.id) }}>
+            {(conv.name || '?').charAt(0).toUpperCase()}
+          </span>
+        ) : (
+          <Hash className="w-4 h-4 text-tx-subtle flex-shrink-0" />
+        )}
+        <span className="truncate flex-1">{conv.name || 'untitled'}</span>
+      </button>
+    );
   };
 
+  /* ---- render ---- */
   return (
-    <Card className="flex h-[calc(100vh-8rem)] overflow-hidden p-0 relative">
-      {/* Hidden File Inputs for Document & Image Sharing */}
-      <input
-        type="file"
-        ref={docInputRef}
-        onChange={(e) => handleFileAttachment(e, 'document')}
-        className="hidden"
-        accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip"
-      />
-      <input
-        type="file"
-        ref={imgInputRef}
-        onChange={(e) => handleFileAttachment(e, 'image')}
-        className="hidden"
-        accept="image/*"
-      />
+    <div className="flex h-[calc(100vh-8rem)] overflow-hidden rounded-card border border-border bg-canvas relative">
+      <input type="file" ref={docInputRef} onChange={(e) => handleFileAttachment(e, 'document')} className="hidden" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip" />
+      <input type="file" ref={imgInputRef} onChange={(e) => handleFileAttachment(e, 'image')} className="hidden" accept="image/*" />
 
-      {/* Channels & Direct Conversations Sidebar */}
-      <div
-        className={`w-full md:w-64 bg-surface-1 border-r border-border flex flex-col flex-shrink-0 ${
-          mobileShowChat ? 'hidden md:flex' : 'flex'
-        }`}
-      >
-        <div className="p-4 border-b border-border flex items-center justify-between">
-          <h2 className="font-serif text-sm font-bold text-tx flex items-center gap-2">
-            <MessageSquare className="w-4 h-4 text-tx" />
-            <span>Outreach Threads</span>
-          </h2>
-          <button
-            onClick={() => setShowNewModal(true)}
-            className="p-1.5 text-tx-muted hover:text-tx hover:bg-surface-2 rounded-lg transition"
-            title="Create Thread / Channel"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
+      {/* ============ Channel sidebar ============ */}
+      <aside className={`w-full md:w-60 bg-surface-1 border-r border-border flex flex-col flex-shrink-0 ${mobileShowChat ? 'hidden md:flex' : 'flex'}`}>
+        <div className="h-12 px-3 border-b border-border flex items-center justify-between">
+          <h2 className="font-serif text-sm font-bold text-tx">Outreach Hub</h2>
+          <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500' : 'bg-red-500'}`} title={isConnected ? 'Live' : 'Reconnecting…'} />
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {conversations.length === 0 ? (
-            <div className="text-center py-8 text-xs text-tx-subtle">
-              No threads yet.
-            </div>
-          ) : (
-            conversations.map((conv) => {
-              const isSelected = activeConv?.id === conv.id;
-              return (
-                <button
-                  key={conv.id}
-                  onClick={() => {
-                    setActiveConv(conv);
-                    setMobileShowChat(true);
-                  }}
-                  className={`w-full text-left px-3 py-2.5 rounded-xl text-xs flex items-center gap-2.5 transition ${
-                    isSelected
-                      ? 'bg-surface-2 text-tx font-semibold border border-border shadow-xs'
-                      : 'text-tx-muted hover:bg-surface-2 hover:text-tx'
-                  }`}
-                >
-                  <div className="w-6 h-6 rounded-full bg-surface-2 border border-border flex items-center justify-center text-[10px] font-bold">
-                    {conv.name ? conv.name.charAt(0).toUpperCase() : '#'}
-                  </div>
-                  <span className="truncate flex-1">{conv.name || 'Outreach Discussion'}</span>
-                </button>
-              );
-            })
-          )}
+        <div className="p-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-tx-subtle" />
+            <input
+              value={channelSearch}
+              onChange={(e) => setChannelSearch(e.target.value)}
+              placeholder="Find a channel"
+              className="w-full pl-8 pr-2 py-1.5 text-xs rounded-md bg-black/30 border border-border focus:outline-none focus:border-tx-subtle text-tx"
+            />
+          </div>
         </div>
-      </div>
 
-      {/* Messages Stream & WhatsApp Chat Window */}
-      <div
-        className={`flex-1 flex flex-col min-w-0 bg-canvas ${
-          mobileShowChat ? 'flex' : 'hidden md:flex'
-        }`}
-      >
-        {/* Chat Header: WhatsApp-style with Calling & Thread Actions */}
-        <div className="h-14 px-4 sm:px-6 border-b border-border flex items-center justify-between bg-surface-1">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setMobileShowChat(false)}
-              className="md:hidden p-1.5 -ml-1 text-tx-muted hover:text-tx rounded-lg hover:bg-surface-2 transition"
-              title="Back"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-            <div className="w-8 h-8 rounded-full bg-green-600 text-white flex items-center justify-center font-bold text-xs shadow-xs">
-              {activeConv?.name ? activeConv.name.charAt(0).toUpperCase() : 'W'}
+        <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-4">
+          <div>
+            <div className="flex items-center justify-between px-1 mb-1">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-tx-subtle">Text channels</span>
+              <button onClick={() => setShowNewModal(true)} className="p-0.5 text-tx-subtle hover:text-tx" title="Create channel">
+                <Plus className="w-4 h-4" />
+              </button>
             </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="font-serif font-bold text-tx text-sm block truncate max-w-[160px] sm:max-w-none">
-                  {activeConv?.name || 'Client Outreach Thread'}
-                </span>
-                {activeConv && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditThreadName(activeConv.name || '');
-                      setShowEditThreadModal(true);
-                    }}
-                    className="p-1 text-tx-subtle hover:text-tx hover:bg-surface-2 rounded transition"
-                    title="Edit Thread Name"
-                  >
-                    <Edit2 className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-              <span className="text-[10px] text-tx-subtle flex items-center gap-1 font-mono">
-                <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" />
-                <span>WhatsApp Active Sync • CRM Direct Line</span>
-              </span>
+            <div className="space-y-0.5">
+              {channels.length === 0 ? <p className="text-xs text-tx-subtle px-2 py-2">No channels yet.</p> : channels.map((c) => <ConvButton key={c.id} conv={c} />)}
             </div>
           </div>
 
-          {/* Action Buttons: Voice Call, Video Call, Dialer, Delete Thread */}
-          <div className="flex items-center gap-1.5">
-            {/* 1. In-CRM Voice Call */}
-            <button
-              type="button"
-              onClick={() => handleStartInternalCall('voice')}
-              className="p-2 text-tx-muted hover:text-emerald-500 hover:bg-surface-2 rounded-lg transition"
-              title="Start In-CRM Voice Call"
-            >
-              <Phone className="w-4 h-4 text-tx" />
-            </button>
+          {dms.length > 0 && (
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wide text-tx-subtle px-1 block mb-1">Direct messages</span>
+              <div className="space-y-0.5">
+                {dms.map((c) => (
+                  <ConvButton key={c.id} conv={c} />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
 
-            {/* 2. In-CRM Video Strategy Session */}
-            <button
-              type="button"
-              onClick={() => handleStartInternalCall('video')}
-              className="p-2 text-tx-muted hover:text-blue-500 hover:bg-surface-2 rounded-lg transition"
-              title="Start In-CRM Video Strategy Meeting"
-            >
-              <Video className="w-4 h-4 text-tx" />
-            </button>
+        {/* user panel */}
+        <div className="p-2.5 border-t border-border bg-black/20 flex items-center gap-2.5">
+          <div className="relative">
+            <Avatar id={user?.id || 'me'} name={user?.name || 'Me'} size={32} />
+            <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-surface-1" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-tx truncate">{user?.name || 'You'}</div>
+            <div className="text-[10px] text-tx-subtle capitalize">{user?.role || 'member'}</div>
+          </div>
+        </div>
+      </aside>
 
-            {/* 3. Softphone Client Dialer */}
-            <button
-              type="button"
-              onClick={() => setShowPhoneDialer(true)}
-              className="p-2 text-tx-muted hover:text-tx hover:bg-surface-2 rounded-lg transition"
-              title="Open Phone Dialer"
-            >
-              <PhoneCall className="w-4 h-4 text-tx" />
+      {/* ============ Main column ============ */}
+      <section className={`flex-1 flex flex-col min-w-0 ${mobileShowChat ? 'flex' : 'hidden md:flex'}`}>
+        {/* header */}
+        <header className="h-12 px-3 sm:px-4 border-b border-border flex items-center justify-between bg-canvas flex-shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <button onClick={() => setMobileShowChat(false)} className="md:hidden p-1.5 -ml-1 text-tx-muted hover:text-tx rounded" title="Back">
+              <ChevronLeft className="w-5 h-5" />
             </button>
-
-            {/* 4. Delete Thread */}
+            <Hash className="w-5 h-5 text-tx-subtle flex-shrink-0" />
+            <span className="font-bold text-tx text-sm truncate">{activeConv?.name || 'Select a channel'}</span>
             {activeConv && (
               <button
-                type="button"
-                onClick={() => setShowDeleteThreadModal(true)}
-                className="p-2 text-tx-muted hover:text-red-500 hover:bg-surface-2 rounded-lg transition"
-                title="Delete this thread"
+                onClick={() => {
+                  setEditThreadName(activeConv.name || '');
+                  setShowEditThreadModal(true);
+                }}
+                className="p-1 text-tx-subtle hover:text-tx rounded"
+                title="Rename channel"
               >
-                <Trash2 className="w-4 h-4" />
+                <Pencil className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
-        </div>
 
-        {/* Message Bubble Feed */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-pattern-subtle">
-          {messages.length === 0 ? (
-            <div className="text-center py-16 text-xs text-tx-subtle space-y-2">
-              <div className="w-12 h-12 rounded-full bg-surface-2 border border-border mx-auto flex items-center justify-center">
-                <MessageSquare className="w-5 h-5 text-tx-muted" />
-              </div>
-              <p>No messages yet in this thread.</p>
-              <p className="text-[11px]">Send text, documents, audio voice notes, or launch a live call below.</p>
-            </div>
-          ) : (
-            messages.map((m) => {
-              const isMe = m.senderId === user?.id;
-              const isEditing = editingMsgId === m.id;
-              const reactions = messageReactions[m.id] || [];
+          <div className="flex items-center gap-0.5">
+            {showMsgSearch && (
+              <input
+                autoFocus
+                value={msgSearch}
+                onChange={(e) => setMsgSearch(e.target.value)}
+                placeholder="Search messages"
+                className="w-40 sm:w-52 px-2.5 py-1 text-xs rounded-md bg-black/30 border border-border focus:outline-none text-tx mr-1"
+              />
+            )}
+            <HeaderBtn title="Voice call" onClick={() => startCall('voice')} disabled={!activeConv}>
+              <Phone className="w-[18px] h-[18px]" />
+            </HeaderBtn>
+            <HeaderBtn title="Video meeting" onClick={() => startCall('video')} disabled={!activeConv}>
+              <Video className="w-[18px] h-[18px]" />
+            </HeaderBtn>
+            <HeaderBtn title="Phone dialer" onClick={() => setShowPhoneDialer(true)}>
+              <PhoneCall className="w-[18px] h-[18px]" />
+            </HeaderBtn>
+            <HeaderBtn
+              title="Pinned messages"
+              active={showRight && rightTab === 'pinned'}
+              onClick={() => {
+                setRightTab('pinned');
+                setShowRight(true);
+              }}
+            >
+              <Pin className="w-[18px] h-[18px]" />
+            </HeaderBtn>
+            <HeaderBtn
+              title="Members"
+              active={showRight && rightTab === 'members'}
+              onClick={() => {
+                if (showRight && rightTab === 'members') setShowRight(false);
+                else {
+                  setRightTab('members');
+                  setShowRight(true);
+                }
+              }}
+            >
+              <Users className="w-[18px] h-[18px]" />
+            </HeaderBtn>
+            <HeaderBtn
+              title="Search"
+              active={showMsgSearch}
+              onClick={() => {
+                setShowMsgSearch((s) => !s);
+                setMsgSearch('');
+              }}
+            >
+              <Search className="w-[18px] h-[18px]" />
+            </HeaderBtn>
+            {activeConv && (
+              <HeaderBtn title="Delete channel" danger onClick={() => setShowDeleteThreadModal(true)}>
+                <Trash2 className="w-[18px] h-[18px]" />
+              </HeaderBtn>
+            )}
+          </div>
+        </header>
 
-              // Parse special message payloads
-              let voiceData: { audio: string; duration?: number } | null = null;
-              let docData: { name: string; size?: string; data: string; caption?: string } | null = null;
-              let imgData: { name?: string; data: string; caption?: string } | null = null;
-              let meetData: { title?: string; link: string; startedBy?: string; callMode?: 'voice' | 'video' } | null = null;
-
-              if (typeof m.body === 'string' && m.body.startsWith('{')) {
-                try {
-                  const parsed = JSON.parse(m.body);
-                  if (parsed.type === 'voice') voiceData = parsed;
-                  if (parsed.type === 'document') docData = parsed;
-                  if (parsed.type === 'image') imgData = parsed;
-                  if (parsed.type === 'meet_invite') meetData = parsed;
-                } catch {}
-              } else if (typeof m.body === 'string' && m.body.startsWith('data:audio')) {
-                voiceData = { audio: m.body, duration: 15 };
-              }
-
-              return (
-                <div
-                  key={m.id}
-                  className={`flex flex-col group relative ${isMe ? 'items-end' : 'items-start'}`}
-                >
-                  {/* Sender Info & Role Badge */}
-                  <div className="flex items-center gap-2 mb-1 text-[11px] text-tx-muted">
-                    <span className="font-serif font-semibold text-tx">{m.senderName}</span>
-                    <span className="text-[9px] mono px-1.5 py-0.2 bg-surface-2 border border-border rounded text-tx-subtle">
-                      {isMe ? (user?.role || 'AGENT').toUpperCase() : 'CLIENT'}
-                    </span>
-                    <span className="font-mono text-[10px] text-tx-subtle">
-                      {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    </span>
+        <div className="flex flex-1 min-h-0">
+          {/* messages */}
+          <div className="flex-1 flex flex-col min-w-0 relative">
+            <div className="flex-1 overflow-y-auto" onClick={() => setReactPickerFor(null)}>
+              {!activeConv ? (
+                <div className="h-full flex items-center justify-center text-xs text-tx-subtle">Pick or create a channel to start chatting.</div>
+              ) : visibleMessages.length === 0 ? (
+                <div className="px-6 py-12">
+                  <div className="w-16 h-16 rounded-full bg-surface-2 flex items-center justify-center mb-3">
+                    <Hash className="w-8 h-8 text-tx-muted" />
                   </div>
+                  <h3 className="text-2xl font-bold text-tx">{msgSearch ? 'No matches' : `Welcome to #${activeConv.name || 'channel'}!`}</h3>
+                  <p className="text-sm text-tx-muted mt-1">{msgSearch ? 'Try a different search.' : 'This is the start of the channel. Send a message, share a file or start a call.'}</p>
+                </div>
+              ) : (
+                <div className="py-4">
+                  {visibleMessages.map((m, i) => {
+                    const prev = visibleMessages[i - 1];
+                    const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(m.createdAt).toDateString();
+                    const parsed = parseBody(m.body);
+                    const grouped =
+                      !!prev &&
+                      !newDay &&
+                      prev.senderId === m.senderId &&
+                      !m.replyToId &&
+                      new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < 7 * 60000;
+                    const isEditing = editingMsgId === m.id;
+                    const reactions: Record<string, string[]> = m.reactions || {};
+                    const replied = m.replyToId ? messages.find((x) => x.id === m.replyToId) : null;
+                    const mentionsMe = typeof m.body === 'string' && user?.name && m.body.toLowerCase().includes(`@${user.name.split(' ')[0].toLowerCase()}`);
 
-                  {/* Bubble Container */}
-                  <div className="relative max-w-md">
-                    {/* Floating WhatsApp Action Menu (Edit, Delete, React) */}
-                    <div
-                      className={`absolute -top-7 ${
-                        isMe ? 'right-0' : 'left-0'
-                      } hidden group-hover:flex items-center gap-1 bg-surface-1 border border-border rounded-lg shadow-sm px-1.5 py-0.5 z-10 text-xs`}
-                    >
-                      {/* Quick Reactions */}
-                      {REACTION_EMOJIS.slice(0, 4).map((emoji) => (
-                        <button
-                          key={emoji}
-                          type="button"
-                          onClick={() => handleToggleReaction(m.id, emoji)}
-                          className="hover:scale-125 transition text-xs p-0.5"
-                          title={`React ${emoji}`}
-                        >
-                          {emoji}
-                        </button>
-                      ))}
-
-                      {/* Edit (only for plain text messages) */}
-                      {!voiceData && !docData && !imgData && !meetData && (isMe || user?.role === 'admin') && (
-                        <button
-                          type="button"
-                          onClick={() => handleStartEdit(m)}
-                          className="p-1 hover:text-tx text-tx-subtle transition"
-                          title="Edit message"
-                        >
-                          <Edit2 className="w-3 h-3" />
-                        </button>
-                      )}
-
-                      {/* Delete Message */}
-                      {(isMe || user?.role === 'admin') && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteMessage(m.id)}
-                          className="p-1 hover:text-tx text-tx-subtle transition"
-                          title="Delete message"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Content Rendering */}
-                    {isEditing ? (
-                      <div className="p-2 bg-surface-2 border border-border rounded-xl space-y-2 w-72">
-                        <input
-                          type="text"
-                          value={editMsgText}
-                          onChange={(e) => setEditMsgText(e.target.value)}
-                          className="w-full input-luxury text-xs py-1.5 px-2"
-                          autoFocus
-                        />
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setEditingMsgId(null)}
-                            className="btn-ghost text-[10px] py-1 px-2"
-                          >
-                            <X className="w-3 h-3 mr-0.5" />
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSaveEdit(m.id)}
-                            disabled={savingEdit}
-                            className="btn-primary text-[10px] py-1 px-2.5"
-                          >
-                            <Check className="w-3 h-3 mr-0.5" />
-                            Save
-                          </button>
-                        </div>
-                      </div>
-                    ) : meetData ? (
-                      /* 1. Live CRM-to-CRM Internal Call Invite Card */
-                      <div className="p-3.5 bg-surface-2 border border-border rounded-2xl space-y-2.5 shadow-sm min-w-[260px]">
-                        <div className="flex items-center gap-2 text-xs font-bold text-tx">
-                          <div className={`w-7 h-7 rounded-full ${meetData.callMode === 'voice' ? 'bg-emerald-600' : 'bg-blue-600'} text-white flex items-center justify-center`}>
-                            {meetData.callMode === 'voice' ? <Phone className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
+                    return (
+                      <React.Fragment key={m.id}>
+                        {newDay && (
+                          <div className="flex items-center gap-3 px-4 my-3">
+                            <div className="flex-1 h-px bg-border" />
+                            <span className="text-[11px] font-semibold text-tx-subtle">{dayLabel(m.createdAt)}</span>
+                            <div className="flex-1 h-px bg-border" />
                           </div>
-                          <span>{meetData.title || 'Live Strategy Session'}</span>
-                        </div>
-                        <p className="text-[11px] text-tx-muted leading-relaxed">
-                          Started by <strong>{meetData.startedBy || 'Team Member'}</strong>. Audio &amp; video connected.
-                        </p>
-                        <Button
-                          type="button"
-                          variant="primary"
-                          size="sm"
-                          onClick={() => handleJoinInternalCall(meetData.link, meetData.title, meetData.callMode)}
-                          className="w-full justify-center text-xs"
-                        >
-                          {meetData.callMode === 'voice' ? <Phone className="w-3 h-3 mr-1.5" /> : <Video className="w-3 h-3 mr-1.5" />}
-                          <span>Join Call In CRM</span>
-                        </Button>
-                      </div>
-                    ) : docData ? (
-                      /* 2. WhatsApp Document / PDF Box */
-                      <div className="p-3 bg-surface-2 border border-border rounded-2xl space-y-2 shadow-xs">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-xl bg-surface-1 border border-border flex items-center justify-center text-tx flex-shrink-0">
-                            <FileText className="w-5 h-5" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-semibold text-tx truncate">{docData.name}</p>
-                            <p className="text-[10px] text-tx-muted font-mono">{docData.size || 'Document'}</p>
-                          </div>
-                        </div>
-                        <a
-                          href={docData.data}
-                          download={docData.name}
-                          className="btn-ghost text-xs py-1.5 px-3 flex items-center justify-center gap-1.5 w-full border border-border"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Download / Open Document</span>
-                        </a>
-                      </div>
-                    ) : imgData ? (
-                      /* 3. Photo / Image Card */
-                      <div className="space-y-1">
-                        <img
-                          src={imgData.data}
-                          alt={imgData.name || 'Shared Image'}
-                          className="rounded-2xl max-h-64 object-cover border border-border cursor-pointer shadow-sm hover:opacity-95 transition"
-                          onClick={() => window.open(imgData!.data, '_blank')}
-                        />
-                        {imgData.caption && <p className="text-xs text-tx px-1">{imgData.caption}</p>}
-                      </div>
-                    ) : voiceData ? (
-                      /* 4. WhatsApp Voice Note Player */
-                      <div className="p-1">
-                        <VoiceNotePlayer
-                          audioData={voiceData.audio}
-                          durationSec={voiceData.duration || 10}
-                        />
-                      </div>
-                    ) : (
-                      /* 5. Standard Text Message Bubble */
-                      <div
-                        className={`px-4 py-2.5 rounded-2xl text-xs break-words shadow-sm leading-relaxed ${
-                          isMe
-                            ? 'bg-tx text-canvas font-medium rounded-br-none'
-                            : 'bg-surface-2 text-tx border border-border rounded-bl-none'
-                        }`}
-                      >
-                        <span>{m.body}</span>
-                        {isMe && (
-                          <span className="inline-flex items-center ml-1.5 text-[9px] opacity-75">
-                            <CheckCheck className="w-3 h-3 inline" />
-                          </span>
                         )}
-                      </div>
-                    )}
 
-                    {/* Reactions Display */}
-                    {reactions.length > 0 && (
-                      <div
-                        className={`flex items-center gap-1 mt-1 ${
-                          isMe ? 'justify-end' : 'justify-start'
-                        }`}
-                      >
-                        {reactions.map((emoji, idx) => (
-                          <span
-                            key={idx}
-                            onClick={() => handleToggleReaction(m.id, emoji)}
-                            className="text-[11px] px-1.5 py-0.5 bg-surface-2 border border-border rounded-full cursor-pointer hover:scale-110 transition"
-                          >
-                            {emoji}
-                          </span>
-                        ))}
-                      </div>
+                        <div
+                          id={`msg-${m.id}`}
+                          className={`group relative flex gap-3 px-4 hover:bg-white/[0.03] transition-colors ${grouped ? 'py-0.5' : 'pt-2 pb-0.5 mt-1'} ${
+                            highlightId === m.id ? 'bg-amber-400/10' : mentionsMe ? 'bg-indigo-500/10 border-l-2 border-indigo-400' : ''
+                          } ${m.pinned ? 'border-l-2 border-amber-400/60' : ''}`}
+                        >
+                          {/* left gutter */}
+                          <div className="w-10 flex-shrink-0 pt-0.5">
+                            {grouped ? (
+                              <span className="hidden group-hover:block text-[10px] text-tx-subtle text-right mt-1.5 font-mono">{timeOf(m.createdAt)}</span>
+                            ) : (
+                              <Avatar id={m.senderId} name={m.senderName} />
+                            )}
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            {/* reply quote */}
+                            {m.replyToId && (
+                              <button
+                                type="button"
+                                onClick={() => replied && jumpTo(replied.id)}
+                                className="flex items-center gap-1.5 text-[11px] text-tx-muted hover:text-tx mb-0.5 max-w-full"
+                              >
+                                <CornerUpRight className="w-3 h-3 flex-shrink-0 -scale-x-100" />
+                                {replied ? (
+                                  <>
+                                    <span className="font-semibold" style={{ color: nameColor(replied.senderId) }}>
+                                      @{replied.senderName}
+                                    </span>
+                                    <span className="truncate opacity-80">{previewText(replied)}</span>
+                                  </>
+                                ) : (
+                                  <span className="italic opacity-70">Original message was deleted</span>
+                                )}
+                              </button>
+                            )}
+
+                            {!grouped && (
+                              <div className="flex items-baseline gap-2 leading-none mb-1">
+                                <span className="font-semibold text-sm" style={{ color: nameColor(m.senderId) }}>
+                                  {m.senderName}
+                                </span>
+                                <span className="text-[11px] text-tx-subtle">{timeOf(m.createdAt)}</span>
+                                {m.pinned && <Pin className="w-3 h-3 text-amber-400" />}
+                              </div>
+                            )}
+
+                            {/* content */}
+                            {isEditing ? (
+                              <div className="space-y-1.5">
+                                <textarea
+                                  autoFocus
+                                  value={editMsgText}
+                                  onChange={(e) => setEditMsgText(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && !e.shiftKey) {
+                                      e.preventDefault();
+                                      saveEdit(m.id);
+                                    }
+                                    if (e.key === 'Escape') setEditingMsgId(null);
+                                  }}
+                                  rows={Math.min(6, Math.max(1, editMsgText.split('\n').length))}
+                                  className="w-full px-3 py-2 text-sm rounded-lg bg-black/40 border border-border focus:outline-none focus:border-indigo-400 text-tx resize-none"
+                                />
+                                <div className="text-[11px] text-tx-subtle">
+                                  escape to{' '}
+                                  <button className="text-blue-400 hover:underline" onClick={() => setEditingMsgId(null)}>
+                                    cancel
+                                  </button>{' '}
+                                  • enter to{' '}
+                                  <button className="text-blue-400 hover:underline" onClick={() => saveEdit(m.id)}>
+                                    save
+                                  </button>
+                                </div>
+                              </div>
+                            ) : parsed.meet ? (
+                              <div className="mt-1 p-3.5 bg-surface-2 border border-border rounded-xl space-y-2.5 max-w-sm">
+                                <div className="flex items-center gap-2.5 text-sm font-semibold text-tx">
+                                  <div className={`w-8 h-8 rounded-full ${parsed.meet.callMode === 'voice' ? 'bg-emerald-600' : 'bg-blue-600'} text-white flex items-center justify-center`}>
+                                    {parsed.meet.callMode === 'voice' ? <Phone className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+                                  </div>
+                                  <span className="truncate">{parsed.meet.title || 'Live session'}</span>
+                                </div>
+                                <p className="text-xs text-tx-muted">
+                                  Started by <strong>{parsed.meet.startedBy || 'a teammate'}</strong>
+                                </p>
+                                <Button
+                                  type="button"
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() => joinCall(parsed.meet!.link, parsed.meet!.title, parsed.meet!.callMode)}
+                                  className="w-full justify-center text-xs"
+                                >
+                                  Join call
+                                </Button>
+                              </div>
+                            ) : parsed.doc ? (
+                              <div className="mt-1 p-3 bg-surface-2 border border-border rounded-xl flex items-center gap-3 max-w-sm">
+                                <div className="w-10 h-10 rounded-lg bg-surface-1 border border-border flex items-center justify-center flex-shrink-0">
+                                  <FileText className="w-5 h-5 text-tx" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-sm font-medium text-blue-400 truncate">{parsed.doc.name}</p>
+                                  <p className="text-[11px] text-tx-muted font-mono">{parsed.doc.size || 'Document'}</p>
+                                </div>
+                                <a href={parsed.doc.data} download={parsed.doc.name} className="p-2 text-tx-muted hover:text-tx" title="Download">
+                                  <Download className="w-4 h-4" />
+                                </a>
+                              </div>
+                            ) : parsed.img ? (
+                              <div className="mt-1">
+                                <img
+                                  src={parsed.img.data}
+                                  alt={parsed.img.name || 'Shared image'}
+                                  className="rounded-xl max-h-72 max-w-full object-cover border border-border cursor-pointer"
+                                  onClick={() => window.open(parsed.img!.data, '_blank')}
+                                />
+                                {parsed.img.caption && <p className="text-sm text-tx mt-1">{parsed.img.caption}</p>}
+                              </div>
+                            ) : parsed.voice ? (
+                              <div className="mt-1 max-w-sm">
+                                <VoiceNotePlayer audioData={parsed.voice.audio} durationSec={parsed.voice.duration || 10} />
+                              </div>
+                            ) : (
+                              <p className="text-[14px] leading-relaxed text-tx whitespace-pre-wrap break-words">
+                                {renderRich(String(m.body ?? ''))}
+                                {m.editedAt && <span className="text-[10px] text-tx-subtle ml-1.5">(edited)</span>}
+                              </p>
+                            )}
+
+                            {/* reactions */}
+                            {Object.keys(reactions).length > 0 && (
+                              <div className="flex flex-wrap gap-1 mt-1.5">
+                                {Object.entries(reactions).map(([emoji, ids]) => {
+                                  const mine = ids.includes(user?.id || '');
+                                  return (
+                                    <button
+                                      key={emoji}
+                                      type="button"
+                                      onClick={() => toggleReaction(m.id, emoji)}
+                                      className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition ${
+                                        mine ? 'bg-indigo-500/20 border-indigo-400/60 text-tx' : 'bg-surface-2 border-border text-tx-muted hover:border-tx-subtle'
+                                      }`}
+                                    >
+                                      <span>{emoji}</span>
+                                      <span className="font-semibold">{ids.length}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* hover toolbar */}
+                          {!isEditing && (
+                            <div className="absolute -top-3.5 right-4 hidden group-hover:flex items-center bg-surface-1 border border-border rounded-md shadow-lg z-10">
+                              <ToolBtn title="Add reaction" onClick={() => setReactPickerFor(reactPickerFor === m.id ? null : m.id)}>
+                                <Smile className="w-4 h-4" />
+                              </ToolBtn>
+                              <ToolBtn title="Reply" onClick={() => { setReplyTo(m); composerRef.current?.focus(); }}>
+                                <Reply className="w-4 h-4" />
+                              </ToolBtn>
+                              {!isSpecial(parsed) && canModify(m) && (
+                                <ToolBtn title="Edit" onClick={() => { setEditingMsgId(m.id); setEditMsgText(m.body); }}>
+                                  <Pencil className="w-4 h-4" />
+                                </ToolBtn>
+                              )}
+                              <ToolBtn title={m.pinned ? 'Unpin' : 'Pin'} onClick={() => togglePin(m.id)}>
+                                {m.pinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+                              </ToolBtn>
+                              {canModify(m) && (
+                                <ToolBtn title="Delete" danger onClick={() => deleteMessage(m.id)}>
+                                  <Trash2 className="w-4 h-4" />
+                                </ToolBtn>
+                              )}
+                            </div>
+                          )}
+
+                          {reactPickerFor === m.id && (
+                            <div onClick={(e) => e.stopPropagation()} className="absolute -top-14 right-4 z-20 flex gap-1 p-1.5 bg-surface-1 border border-border rounded-xl shadow-xl">
+                              {REACTION_EMOJIS.map((e) => (
+                                <button key={e} type="button" onClick={() => toggleReaction(m.id, e)} className="text-lg p-1 rounded hover:bg-white/10 hover:scale-110 transition">
+                                  {e}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </React.Fragment>
+                    );
+                  })}
+                  <div ref={messagesEndRef} />
+                </div>
+              )}
+            </div>
+
+            {/* attachment + emoji popovers */}
+            {showAttachmentMenu && (
+              <div className="absolute bottom-20 left-4 p-1.5 bg-surface-1 border border-border rounded-xl shadow-xl z-30 min-w-[210px]">
+                <MenuItem icon={<FileText className="w-4 h-4" />} onClick={() => docInputRef.current?.click()}>Upload a document</MenuItem>
+                <MenuItem icon={<ImageIcon className="w-4 h-4" />} onClick={() => imgInputRef.current?.click()}>Upload a photo</MenuItem>
+                <MenuItem icon={<Video className="w-4 h-4" />} onClick={() => startCall('video')}>Start video meeting</MenuItem>
+                <MenuItem icon={<PhoneCall className="w-4 h-4" />} onClick={() => { setShowAttachmentMenu(false); setShowPhoneDialer(true); }}>Open phone dialer</MenuItem>
+              </div>
+            )}
+            {showEmojiPicker && (
+              <div className="absolute bottom-20 left-14 p-2 bg-surface-1 border border-border rounded-xl shadow-xl flex flex-wrap gap-1 max-w-xs z-30">
+                {QUICK_EMOJIS.map((e) => (
+                  <button
+                    key={e}
+                    type="button"
+                    onClick={() => {
+                      setNewMsg((p) => p + e);
+                      setShowEmojiPicker(false);
+                      composerRef.current?.focus();
+                    }}
+                    className="text-lg p-1.5 rounded hover:bg-white/10"
+                  >
+                    {e}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* composer */}
+            <div className="px-4 pb-4 pt-1 flex-shrink-0">
+              <div className="h-5 text-[11px] text-tx-muted px-1 flex items-center">
+                {typingNames.length > 0 && (
+                  <span className="flex items-center gap-1.5">
+                    <span className="flex gap-0.5">
+                      <i className="w-1 h-1 rounded-full bg-tx-muted animate-bounce" />
+                      <i className="w-1 h-1 rounded-full bg-tx-muted animate-bounce [animation-delay:120ms]" />
+                      <i className="w-1 h-1 rounded-full bg-tx-muted animate-bounce [animation-delay:240ms]" />
+                    </span>
+                    <strong>{typingNames.slice(0, 2).join(', ')}</strong> {typingNames.length === 1 ? 'is' : 'are'} typing…
+                  </span>
+                )}
+              </div>
+
+              {isRecording ? (
+                <div className="flex items-center justify-between bg-surface-2 border border-border px-4 py-3 rounded-xl">
+                  <div className="flex items-center gap-2.5 text-sm text-tx">
+                    <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping" />
+                    <span className="font-semibold">Recording voice message</span>
+                    <span className="font-mono text-xs text-tx-muted">{formatSec(recordingDuration)}</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button type="button" onClick={cancelVoiceRecording} className="p-2 text-tx-subtle hover:text-red-400" title="Discard">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                    <button type="button" onClick={stopVoiceRecording} className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5">
+                      <Square className="w-3 h-3 fill-current" /> Send
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-surface-2 border border-border rounded-xl overflow-hidden focus-within:border-tx-subtle transition">
+                  {replyTo && (
+                    <div className="flex items-center justify-between px-3 py-1.5 bg-black/20 border-b border-border text-xs text-tx-muted">
+                      <span className="truncate">
+                        Replying to <strong style={{ color: nameColor(replyTo.senderId) }}>{replyTo.senderName}</strong> — <span className="opacity-80">{previewText(replyTo)}</span>
+                      </span>
+                      <button type="button" onClick={() => setReplyTo(null)} className="p-1 hover:text-tx" title="Cancel reply">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex items-end gap-1 px-2 py-1.5">
+                    <button
+                      type="button"
+                      disabled={!activeConv}
+                      onClick={() => { setShowAttachmentMenu((p) => !p); setShowEmojiPicker(false); }}
+                      className="p-2 rounded-lg text-tx-muted hover:text-tx hover:bg-white/10 disabled:opacity-40"
+                      title="Attach"
+                    >
+                      <Paperclip className="w-[18px] h-[18px]" />
+                    </button>
+                    <textarea
+                      ref={composerRef}
+                      rows={1}
+                      disabled={!activeConv}
+                      value={newMsg}
+                      onChange={(e) => onComposerChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          sendText();
+                        }
+                        if (e.key === 'Escape') setReplyTo(null);
+                      }}
+                      placeholder={activeConv ? `Message #${activeConv.name || 'channel'}  (Shift+Enter for new line)` : 'Select a channel'}
+                      className="flex-1 bg-transparent resize-none text-sm text-tx placeholder:text-tx-subtle py-2 px-1 focus:outline-none max-h-40"
+                    />
+                    <button
+                      type="button"
+                      disabled={!activeConv}
+                      onClick={() => { setShowEmojiPicker((p) => !p); setShowAttachmentMenu(false); }}
+                      className="p-2 rounded-lg text-tx-muted hover:text-tx hover:bg-white/10 disabled:opacity-40"
+                      title="Emoji"
+                    >
+                      <Smile className="w-[18px] h-[18px]" />
+                    </button>
+                    {newMsg.trim() ? (
+                      <button type="button" onClick={sendText} className="p-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white" title="Send">
+                        <SendHorizontal className="w-[18px] h-[18px]" />
+                      </button>
+                    ) : (
+                      <button type="button" disabled={!activeConv} onClick={startVoiceRecording} className="p-2 rounded-lg text-tx-muted hover:text-tx hover:bg-white/10 disabled:opacity-40" title="Record voice message">
+                        <Mic className="w-[18px] h-[18px]" />
+                      </button>
                     )}
                   </div>
                 </div>
-              );
-            })
-          )}
-          <div ref={messagesEndRef} />
-        </div>
-
-        {/* Attachment Options Popover Menu */}
-        {showAttachmentMenu && (
-          <div className="absolute bottom-16 left-6 p-2 bg-surface-1 border border-border rounded-2xl shadow-xl space-y-1 z-30 min-w-[200px] animate-in fade-in zoom-in-95">
-            <button
-              type="button"
-              onClick={() => docInputRef.current?.click()}
-              className="w-full text-left px-3 py-2 text-xs text-tx hover:bg-surface-2 rounded-xl flex items-center gap-2.5 transition"
-            >
-              <FileText className="w-4 h-4 text-tx" />
-              <span>Share Document / PDF</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => imgInputRef.current?.click()}
-              className="w-full text-left px-3 py-2 text-xs text-tx hover:bg-surface-2 rounded-xl flex items-center gap-2.5 transition"
-            >
-              <ImageIcon className="w-4 h-4 text-tx" />
-              <span>Share Photos &amp; Media</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowAttachmentMenu(false);
-                handleStartInternalCall('video');
-              }}
-              className="w-full text-left px-3 py-2 text-xs text-tx hover:bg-surface-2 rounded-xl flex items-center gap-2.5 transition"
-            >
-              <Video className="w-4 h-4 text-tx" />
-              <span>Launch Video Call Room</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowAttachmentMenu(false);
-                setShowPhoneDialer(true);
-              }}
-              className="w-full text-left px-3 py-2 text-xs text-tx hover:bg-surface-2 rounded-xl flex items-center gap-2.5 transition"
-            >
-              <Phone className="w-4 h-4 text-tx" />
-              <span>Open Softphone Dialer</span>
-            </button>
-          </div>
-        )}
-
-        {/* Floating Emoji Popover */}
-        {showEmojiPicker && (
-          <div className="absolute bottom-16 left-12 p-2 bg-surface-1 border border-border rounded-xl shadow-lg flex flex-wrap gap-1.5 max-w-xs z-30">
-            {QUICK_EMOJIS.map((emoji) => (
-              <button
-                key={emoji}
-                type="button"
-                onClick={() => {
-                  setNewMsg((prev) => prev + emoji);
-                  setShowEmojiPicker(false);
-                }}
-                className="text-base p-1.5 hover:bg-surface-2 rounded-lg transition"
-              >
-                {emoji}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Input Bar / Voice Recording Bar */}
-        <div className="p-3 sm:p-4 border-t border-border bg-surface-1">
-          {isRecording ? (
-            /* Active WhatsApp Voice Note Bar */
-            <div className="flex items-center justify-between bg-surface-2 border border-border p-2.5 rounded-btn">
-              <div className="flex items-center gap-2.5 text-xs text-tx">
-                <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping" />
-                <span className="mono font-semibold text-tx">Recording Voice Note...</span>
-                <span className="mono text-[11px] text-tx-muted">{formatSec(recordingDuration)}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={cancelVoiceRecording}
-                  className="btn-ghost text-xs p-1.5 text-tx-subtle hover:text-tx"
-                  title="Discard voice note"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={stopVoiceRecording}
-                  className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1.5"
-                  title="Send voice note"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Send</span>
-                </button>
-              </div>
+              )}
             </div>
-          ) : (
-            /* Standard WhatsApp Input Form */
-            <form onSubmit={handleSendMessage} className="flex items-center gap-2">
-              {/* Attachment Paperclip Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowAttachmentMenu((p) => !p);
-                  setShowEmojiPicker(false);
-                }}
-                className={`p-2 rounded-lg transition ${
-                  showAttachmentMenu ? 'bg-surface-2 text-tx' : 'text-tx-subtle hover:text-tx hover:bg-surface-2'
-                }`}
-                title="Attach Document, Photo, or Meeting Link"
-              >
-                <Paperclip className="w-4 h-4" />
-              </button>
+          </div>
 
-              {/* Emoji Picker Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowEmojiPicker((p) => !p);
-                  setShowAttachmentMenu(false);
-                }}
-                className={`p-2 rounded-lg transition ${
-                  showEmojiPicker ? 'bg-surface-2 text-tx' : 'text-tx-subtle hover:text-tx hover:bg-surface-2'
-                }`}
-                title="Add emoji"
-              >
-                <Smile className="w-4 h-4" />
-              </button>
-
-              {/* Text Input */}
-              <input
-                type="text"
-                value={newMsg}
-                onChange={(e) => setNewMsg(e.target.value)}
-                placeholder={`Message #${activeConv?.name || 'thread'}...`}
-                className="flex-1 input-luxury text-xs"
-              />
-
-              {/* Voice Note Button */}
-              <button
-                type="button"
-                onClick={startVoiceRecording}
-                className="p-2 text-tx-subtle hover:text-tx hover:bg-surface-2 rounded-lg transition"
-                title="Record voice note"
-              >
-                <Mic className="w-4 h-4" />
-              </button>
-
-              {/* Send Button */}
-              <Button
-                type="submit"
-                variant="primary"
-                size="sm"
-                disabled={!newMsg.trim()}
-                className="p-2.5"
-              >
-                <Send className="w-4 h-4" />
-              </Button>
-            </form>
+          {/* ============ Right panel ============ */}
+          {showRight && (
+            <aside className="hidden lg:flex w-60 border-l border-border bg-surface-1 flex-col flex-shrink-0">
+              <div className="flex border-b border-border text-xs font-semibold">
+                {(['members', 'pinned'] as const).map((t) => (
+                  <button
+                    key={t}
+                    onClick={() => setRightTab(t)}
+                    className={`flex-1 py-3 capitalize border-b-2 -mb-px transition ${rightTab === t ? 'border-indigo-400 text-tx' : 'border-transparent text-tx-muted hover:text-tx'}`}
+                  >
+                    {t === 'pinned' ? `Pinned (${pinned.length})` : `Online — ${onlineList.length}`}
+                  </button>
+                ))}
+              </div>
+              <div className="flex-1 overflow-y-auto p-2">
+                {rightTab === 'members' ? (
+                  onlineList.length === 0 ? (
+                    <p className="text-xs text-tx-subtle p-3">No one else is online.</p>
+                  ) : (
+                    onlineList.map(([id, name]) => (
+                      <div key={id} className="flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-white/5">
+                        <div className="relative">
+                          <Avatar id={id} name={name} size={30} />
+                          <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-surface-1" />
+                        </div>
+                        <span className="text-sm text-tx truncate" style={{ color: nameColor(id) }}>
+                          {name}
+                          {id === user?.id && <span className="text-tx-subtle text-[10px] ml-1">(you)</span>}
+                        </span>
+                      </div>
+                    ))
+                  )
+                ) : pinned.length === 0 ? (
+                  <p className="text-xs text-tx-subtle p-3">No pinned messages. Hover a message and click the pin.</p>
+                ) : (
+                  pinned.map((m) => (
+                    <button key={m.id} onClick={() => jumpTo(m.id)} className="w-full text-left p-2.5 mb-1.5 rounded-lg bg-surface-2 border border-border hover:border-tx-subtle">
+                      <div className="text-xs font-semibold" style={{ color: nameColor(m.senderId) }}>{m.senderName}</div>
+                      <div className="text-xs text-tx-muted line-clamp-3 break-words">{previewText(m)}</div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </aside>
           )}
         </div>
-      </div>
+      </section>
 
-      {/* Delete Thread Confirmation Modal */}
-      <Modal
-        isOpen={showDeleteThreadModal}
-        onClose={() => setShowDeleteThreadModal(false)}
-        title="Delete Conversation Thread"
-      >
+      {/* ============ Modals ============ */}
+      <Modal isOpen={showDeleteThreadModal} onClose={() => setShowDeleteThreadModal(false)} title="Delete channel">
         <div className="space-y-4">
           <div className="flex items-start gap-3 p-3 bg-surface-2 rounded-xl border border-border">
             <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-            <div className="text-xs space-y-1 text-tx">
-              <span className="font-semibold block">Are you sure?</span>
-              <p className="text-tx-muted leading-relaxed">
-                This will permanently delete <strong>{activeConv?.name || 'this thread'}</strong> and all associated messages, files, and voice notes.
-              </p>
-            </div>
+            <p className="text-xs text-tx-muted leading-relaxed">
+              This permanently deletes <strong className="text-tx">#{activeConv?.name || 'this channel'}</strong> and every message, file and voice note in it.
+            </p>
           </div>
-
           <div className="flex justify-end gap-2 pt-2 border-t border-border">
-            <Button
-              variant="ghost"
-              onClick={() => setShowDeleteThreadModal(false)}
-              size="sm"
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              onClick={handleDeleteThread}
-              loading={deletingThread}
-              size="sm"
-              className="bg-red-600 hover:bg-red-700 text-white"
-            >
+            <Button variant="ghost" onClick={() => setShowDeleteThreadModal(false)} size="sm">Cancel</Button>
+            <Button variant="primary" onClick={deleteThread} loading={deletingThread} size="sm" className="bg-red-600 hover:bg-red-700 text-white">
               <Trash2 className="w-3.5 h-3.5 mr-1" />
-              <span>Delete Thread</span>
+              <span>Delete channel</span>
             </Button>
           </div>
         </div>
       </Modal>
 
-      {/* In-App Softphone Dialer Modal */}
-      <PhoneDialerModal
-        isOpen={showPhoneDialer}
-        onClose={() => setShowPhoneDialer(false)}
-        recipientName={activeConv?.name || 'Prospect'}
-        phoneNumber=""
-      />
+      <PhoneDialerModal isOpen={showPhoneDialer} onClose={() => setShowPhoneDialer(false)} recipientName={activeConv?.name || 'Prospect'} phoneNumber="" />
 
-      {/* Create Channel Modal */}
-      <Modal
-        isOpen={showNewModal}
-        onClose={() => setShowNewModal(false)}
-        title="Create Team Channel / Outreach Thread"
-      >
-        <form onSubmit={handleCreateChannel} className="space-y-4">
-          <Input
-            label="Channel Name"
-            required
-            placeholder="e.g. dubai-clinics-outreach"
-            value={channelName}
-            onChange={(e) => setChannelName(e.target.value)}
-          />
-
+      <Modal isOpen={showNewModal} onClose={() => setShowNewModal(false)} title="Create channel">
+        <form onSubmit={createChannel} className="space-y-4">
+          <Input label="Channel name" required placeholder="e.g. dubai-clinics-outreach" value={channelName} onChange={(e) => setChannelName(e.target.value)} />
           <div className="flex justify-end gap-3 pt-3 border-t border-border">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowNewModal(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              loading={creatingChannel}
-            >
-              Create thread
-            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setShowNewModal(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" size="sm" loading={creatingChannel}>Create channel</Button>
           </div>
         </form>
       </Modal>
 
-      {/* Edit Thread Name Modal */}
-      <Modal
-        isOpen={showEditThreadModal}
-        onClose={() => setShowEditThreadModal(false)}
-        title="Edit Thread Name"
-      >
-        <form onSubmit={handleSaveThreadName} className="space-y-4">
-          <Input
-            label="Thread Name *"
-            required
-            value={editThreadName}
-            onChange={(e) => setEditThreadName(e.target.value)}
-            placeholder="e.g. Khalid & Salam Strategy Discussion"
-          />
-          <p className="text-[11px] text-tx-muted leading-relaxed">
-            Renaming this thread will update the channel title for all participants.
-          </p>
+      <Modal isOpen={showEditThreadModal} onClose={() => setShowEditThreadModal(false)} title="Rename channel">
+        <form onSubmit={saveThreadName} className="space-y-4">
+          <Input label="Channel name *" required value={editThreadName} onChange={(e) => setEditThreadName(e.target.value)} />
           <div className="flex justify-end gap-2 pt-3 border-t border-border">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowEditThreadModal(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              loading={savingThreadName}
-            >
-              Save Name
-            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setShowEditThreadModal(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" size="sm" loading={savingThreadName}>Save</Button>
           </div>
         </form>
       </Modal>
 
-      {/* In-CRM Live Audio/Video call on our own server (WebRTC) */}
       {activeCall && (
-        <div className="fixed inset-0 z-50 bg-black">
-          <CallRoom
-            roomId={activeCall.roomCode}
-            title={activeCall.title}
-            voiceOnly={activeCall.mode === 'voice'}
-            onLeave={() => setActiveCall(null)}
-          />
+        <div className="fixed inset-0 z-[100] bg-black">
+          <CallRoom roomId={activeCall.roomCode} title={activeCall.title} voiceOnly={activeCall.mode === 'voice'} onLeave={() => setActiveCall(null)} />
         </div>
       )}
-    </Card>
+    </div>
   );
 };
+
+/* ---------- small presentational pieces ---------- */
+
+const HeaderBtn: React.FC<{ title: string; onClick: () => void; active?: boolean; danger?: boolean; disabled?: boolean; children: React.ReactNode }> = ({
+  title,
+  onClick,
+  active,
+  danger,
+  disabled,
+  children,
+}) => (
+  <button
+    type="button"
+    title={title}
+    aria-label={title}
+    disabled={disabled}
+    onClick={onClick}
+    className={`p-2 rounded-md transition disabled:opacity-40 ${
+      active ? 'text-tx bg-white/10' : danger ? 'text-tx-muted hover:text-red-400 hover:bg-white/5' : 'text-tx-muted hover:text-tx hover:bg-white/5'
+    }`}
+  >
+    {children}
+  </button>
+);
+
+const ToolBtn: React.FC<{ title: string; onClick: () => void; danger?: boolean; children: React.ReactNode }> = ({ title, onClick, danger, children }) => (
+  <button
+    type="button"
+    title={title}
+    aria-label={title}
+    onClick={onClick}
+    className={`p-1.5 text-tx-muted transition ${danger ? 'hover:text-red-400 hover:bg-red-500/10' : 'hover:text-tx hover:bg-white/10'}`}
+  >
+    {children}
+  </button>
+);
+
+const MenuItem: React.FC<{ icon: React.ReactNode; onClick: () => void; children: React.ReactNode }> = ({ icon, onClick, children }) => (
+  <button type="button" onClick={onClick} className="w-full text-left px-3 py-2 text-xs text-tx hover:bg-white/10 rounded-lg flex items-center gap-2.5 transition">
+    {icon}
+    <span>{children}</span>
+  </button>
+);

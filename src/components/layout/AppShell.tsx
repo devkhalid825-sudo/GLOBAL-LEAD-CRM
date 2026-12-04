@@ -8,21 +8,33 @@ import { api } from '../../api/client.js';
 export const AppShell: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Active time & heartbeat tracker: records active session screen time while CRM window is active
+  // Presence heartbeat: counts online time only while the tab is visible AND the user interacted in the last 5 minutes
   useEffect(() => {
+    let lastActivity = Date.now();
+    const touch = () => {
+      lastActivity = Date.now();
+    };
+    const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'];
+    events.forEach((e) => window.addEventListener(e, touch, { passive: true }));
+
     const sendBeat = () => {
-      if (!document.hidden) {
-        api.post('/users/heartbeat', {
-          seconds: 30,
-          path: window.location.pathname,
-        }).catch(() => {});
-        api.post('/reports/heartbeat', {}).catch(() => {});
-      }
+      const idle = Date.now() - lastActivity > 5 * 60 * 1000;
+      if (document.hidden || idle) return;
+      api.post('/users/heartbeat', { seconds: 30, path: window.location.pathname }).catch(() => {});
+      api.post('/reports/heartbeat', {}).catch(() => {});
+    };
+    const onVisible = () => {
+      if (!document.hidden) sendBeat();
     };
 
     sendBeat();
     const interval = setInterval(sendBeat, 30000); // every 30s
-    return () => clearInterval(interval);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+      events.forEach((e) => window.removeEventListener(e, touch));
+    };
   }, []);
 
   return (

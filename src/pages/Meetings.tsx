@@ -18,6 +18,8 @@ import {
   Trash2,
   Link2,
   CalendarClock,
+  Mail,
+  Share2,
 } from 'lucide-react';
 import { Card, Button, Input, Modal } from '../components/ui/index.js';
 import { CallRoom } from '../components/call/CallRoom.js';
@@ -78,6 +80,10 @@ export const MeetingsPage: React.FC = () => {
 
   // Live call overlay
   const [activeRoom, setActiveRoom] = useState<{ code: string; title: string } | null>(null);
+
+  // Share-link dialog shown right after a meeting link is created
+  const [share, setShare] = useState<{ link: string; title: string; time?: string } | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
 
   // Schedule modal
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -159,9 +165,6 @@ export const MeetingsPage: React.FC = () => {
 
   const handleStartInstant = async () => {
     const link = roomUrl(newRoomCode());
-    navigator.clipboard?.writeText(link).catch(() => {});
-    setNotice('Instant room started — invite link copied. Send it to your client on WhatsApp or email.');
-    joinRoom(link, 'Instant Meeting');
     try {
       await apiFetch('/meetings', {
         method: 'POST',
@@ -175,8 +178,15 @@ export const MeetingsPage: React.FC = () => {
       });
       loadMeetings();
     } catch {
-      /* the call still works without a record */
+      /* the room still works without a saved record */
     }
+    setShare({ link, title: 'Instant Meeting' });
+  };
+
+  const copyShareLink = (link: string) => {
+    navigator.clipboard?.writeText(link).catch(() => {});
+    setShareCopied(true);
+    setTimeout(() => setShareCopied(false), 2000);
   };
 
   const inviteText = (m: Meeting) =>
@@ -196,6 +206,7 @@ export const MeetingsPage: React.FC = () => {
     setError('');
     try {
       const person = customParticipantName.trim();
+      const finalLink = roomLink || roomUrl(newRoomCode());
       const res = await apiFetch<any>('/meetings', {
         method: 'POST',
         body: JSON.stringify({
@@ -203,12 +214,12 @@ export const MeetingsPage: React.FC = () => {
           title: meetingTargetType === 'team' && person ? `${person} — ${title}` : title,
           startTime: new Date(startTime).toISOString(),
           notes: meetingTargetType === 'team' && person ? `Meeting with: ${person}\n${notes}` : notes,
-          meetLink: roomLink || roomUrl(newRoomCode()),
+          meetLink: finalLink,
         }),
       });
       if (res?.success !== false) {
         setIsModalOpen(false);
-        setNotice('Meeting scheduled. The join link works for anyone — no account needed.');
+        setShare({ link: finalLink, title, time: new Date(startTime).toLocaleString() });
         loadMeetings();
       }
     } catch (err: any) {
@@ -373,6 +384,13 @@ export const MeetingsPage: React.FC = () => {
                   <span className="text-emerald-500 font-semibold">{timeLabel(m.startTime)}</span>
                 </div>
 
+                {m.meetLink && (
+                  <div className="flex items-center gap-2 text-[11px] font-mono text-tx-muted bg-surface-2 border border-border rounded-xl px-3 py-2">
+                    <Link2 className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="truncate flex-1">{m.meetLink}</span>
+                  </div>
+                )}
+
                 {m.notes && (
                   <p className="text-xs text-tx-muted bg-surface-2 p-2.5 rounded-xl border border-border whitespace-pre-line">{m.notes}</p>
                 )}
@@ -385,10 +403,21 @@ export const MeetingsPage: React.FC = () => {
                     </Button>
                   )}
                   {m.meetLink && (
-                    <Button variant="ghost" size="sm" onClick={() => handleCopyInvite(m)} className="border border-border">
-                      {copiedId === m.id ? <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-500" /> : <Link2 className="w-3.5 h-3.5 mr-1" />}
-                      <span>{copiedId === m.id ? 'Copied' : 'Copy invite'}</span>
-                    </Button>
+                    <>
+                      <Button variant="ghost" size="sm" onClick={() => handleCopyInvite(m)} className="border border-border">
+                        {copiedId === m.id ? <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 mr-1" />}
+                        <span>{copiedId === m.id ? 'Copied' : 'Copy link'}</span>
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setShare({ link: m.meetLink!, title: m.title, time: new Date(m.startTime).toLocaleString() })}
+                        className="border border-border"
+                      >
+                        <Share2 className="w-3.5 h-3.5 mr-1" />
+                        <span>Share</span>
+                      </Button>
+                    </>
                   )}
                   {waLink && (
                     <a href={waLink} target="_blank" rel="noopener noreferrer">
@@ -510,8 +539,66 @@ export const MeetingsPage: React.FC = () => {
         </form>
       </Modal>
 
+      {/* Share link dialog */}
+      <Modal isOpen={!!share} onClose={() => setShare(null)} title="Meeting link ready">
+        {share && (
+          <div className="space-y-4">
+            <div className="text-xs text-tx-muted">
+              <span className="font-semibold text-tx">{share.title}</span>
+              {share.time ? ` · ${share.time}` : ''}
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-tx-muted mb-1.5">Share this link — anyone can join from the browser</label>
+              <div className="flex gap-2">
+                <input readOnly value={share.link} onFocus={(e) => e.currentTarget.select()} className="input-luxury text-xs font-mono flex-1" />
+                <Button variant="primary" size="sm" onClick={() => copyShareLink(share.link)}>
+                  {shareCopied ? <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> : <Copy className="w-3.5 h-3.5 mr-1" />}
+                  <span>{shareCopied ? 'Copied' : 'Copy'}</span>
+                </Button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(`${share.title}${share.time ? ` (${share.time})` : ''}\nJoin: ${share.link}`)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Button variant="ghost" size="sm" className="w-full border border-border">
+                  <MessageCircle className="w-3.5 h-3.5 mr-1.5" />
+                  <span>Send on WhatsApp</span>
+                </Button>
+              </a>
+              <a
+                href={`mailto:?subject=${encodeURIComponent(share.title)}&body=${encodeURIComponent(`Join the meeting here: ${share.link}`)}`}
+              >
+                <Button variant="ghost" size="sm" className="w-full border border-border">
+                  <Mail className="w-3.5 h-3.5 mr-1.5" />
+                  <span>Send by email</span>
+                </Button>
+              </a>
+            </div>
+            <div className="flex justify-end gap-2 pt-3 border-t border-border">
+              <Button variant="ghost" size="sm" onClick={() => setShare(null)}>
+                Close
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  joinRoom(share.link, share.title);
+                  setShare(null);
+                }}
+              >
+                <Video className="w-3.5 h-3.5 mr-1.5" />
+                <span>Join now</span>
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {activeRoom && (
-        <div className="fixed inset-0 z-50">
+        <div className="fixed inset-0 z-[100]">
           <CallRoom roomId={activeRoom.code} title={activeRoom.title} onLeave={() => setActiveRoom(null)} />
         </div>
       )}

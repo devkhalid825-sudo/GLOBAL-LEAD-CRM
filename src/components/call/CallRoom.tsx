@@ -7,6 +7,8 @@ import {
   VideoOff,
   MonitorUp,
   PhoneOff,
+  X,
+  RefreshCw,
   Copy,
   Check,
   Users,
@@ -92,6 +94,7 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  const [attempt, setAttempt] = useState(0);
 
   const upsertPeer = useCallback((id: string, patch: Partial<RemotePeer>) => {
     setPeers((prev) => {
@@ -139,6 +142,7 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
   // ---- join room ----
   useEffect(() => {
     let cancelled = false;
+    setError(null);
 
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -173,7 +177,13 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
       });
       socketRef.current = socket;
 
-      socket.on('connect_error', (err) => setError(`Cannot reach call server: ${err.message}`));
+      socket.on('connect_error', (err) =>
+        setError(
+          /namespace/i.test(err.message)
+            ? 'Video calls are not enabled on the server yet. Update the backend (git pull, npm run build, restart) and try again.'
+            : `Cannot reach call server: ${err.message}`
+        )
+      );
 
       socket.on('connect', () => {
         socket.emit('join', { roomId }, async (res: any) => {
@@ -230,7 +240,7 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
       localRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomId]);
+  }, [roomId, attempt]);
 
   useEffect(() => {
     if (!joined) return;
@@ -330,18 +340,51 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
           </div>
         </div>
         <div className="flex items-center gap-4 text-xs text-white/70">
+          <button
+            type="button"
+            onClick={copyLink}
+            className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 font-mono text-[11px] max-w-[260px]"
+            title="Copy invite link"
+          >
+            {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+            <span className="truncate">{roomUrl(roomId)}</span>
+          </button>
+          <a
+            href={`https://wa.me/?text=${encodeURIComponent(`Join my meeting: ${roomUrl(roomId)}`)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-2.5 py-1 rounded-full bg-emerald-600/80 hover:bg-emerald-600 text-white text-[11px] font-semibold"
+          >
+            Share on WhatsApp
+          </a>
           <span className="flex items-center gap-1.5">
             <Users className="w-3.5 h-3.5" />
             {total}
           </span>
           <span className="font-mono">{mmss}</span>
+          <button
+            type="button"
+            onClick={onLeave}
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-red-600 text-white flex items-center justify-center transition"
+            title="Close and leave call"
+            aria-label="Close and leave call"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
       {error && (
         <div className="m-4 p-3 rounded-xl border border-red-500/40 bg-red-500/10 text-xs text-red-300 flex items-start gap-2">
           <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-          <span>{error}</span>
+          <span className="flex-1">{error}</span>
+          <button
+            type="button"
+            onClick={() => setAttempt((a) => a + 1)}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold flex-shrink-0"
+          >
+            <RefreshCw className="w-3 h-3" /> Retry
+          </button>
         </div>
       )}
 

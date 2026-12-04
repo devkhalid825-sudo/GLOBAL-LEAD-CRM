@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useAuth } from '../auth/AuthProvider.js';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
+import { TeamPresenceCard } from '../components/team/TeamPresenceCard.js';
 import {
   Compass,
   Users,
@@ -166,7 +167,7 @@ export const DashboardPage: React.FC = () => {
             l.adsInfo?.pixelDetected
           );
         }).length;
-        setMetaLeadsCount(metaCount || (d?.total ? Math.round(d.total * 0.45) : 0));
+        setMetaLeadsCount(metaCount);
       }
 
       if (meetingsRes.status === 'fulfilled') {
@@ -399,160 +400,8 @@ export const DashboardPage: React.FC = () => {
 
       {/* Two-Column Grid: Team Productivity (c7) & Task Delegation (c5) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Sales Team & Staff Screen Time Tracker (span 7) */}
-        <Card className="lg:col-span-7 p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
-            <div>
-              <div className="flex items-center gap-2">
-                <Activity className="w-5 h-5 text-tx" />
-                <h2 className="font-serif text-lg font-bold text-tx">Sales Team &amp; Screen Time Tracker</h2>
-              </div>
-              <p className="text-xs text-tx-muted mt-0.5">
-                Real-time active presence, screen hours, leads opened &amp; outreach actions.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Pill active className="text-[10px] flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span>{teamPerf?.summary?.activeNow ?? 1} Online Now</span>
-              </Pill>
-              <Pill className="text-[10px] mono">
-                ⏱️ {teamPerf?.summary?.totalScreenTimeHours ?? 0}h Team Screen Time
-              </Pill>
-            </div>
-          </div>
-
-          {/* Role Filter Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
-            <button
-              onClick={() => setRoleFilter('all')}
-              className={`pill-luxury text-[11px] ${roleFilter === 'all' ? 'on' : ''}`}
-            >
-              All Staff ({teamPerf?.summary?.totalStaff ?? teamStats.length})
-            </button>
-            <button
-              onClick={() => setRoleFilter('sales')}
-              className={`pill-luxury text-[11px] ${roleFilter === 'sales' ? 'on' : ''}`}
-            >
-              💼 Sales Reps ({teamPerf?.summary?.salesReps ?? 0})
-            </button>
-            <button
-              onClick={() => setRoleFilter('manager')}
-              className={`pill-luxury text-[11px] ${roleFilter === 'manager' ? 'on' : ''}`}
-            >
-              🛡️ Managers ({teamPerf?.summary?.managers ?? 0})
-            </button>
-            <button
-              onClick={() => setRoleFilter('admin')}
-              className={`pill-luxury text-[11px] ${roleFilter === 'admin' ? 'on' : ''}`}
-            >
-              👑 Admins ({teamPerf?.summary?.admins ?? 0})
-            </button>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-tx border-collapse">
-              <thead>
-                <tr className="border-b border-border text-tx-subtle text-[11px]">
-                  <th className="py-2.5 px-3 font-medium">Team Member</th>
-                  <th className="py-2.5 px-3 font-medium">Screen Time</th>
-                  <th className="py-2.5 px-3 font-medium text-center">👁️ Leads Opened</th>
-                  <th className="py-2.5 px-3 font-medium text-center">💬 WhatsApp</th>
-                  <th className="py-2.5 px-3 font-medium text-center">📞 Calls</th>
-                  <th className="py-2.5 px-3 font-medium text-center">✅ Tasks</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Audit</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {(teamPerf?.members || []).length > 0 ? (
-                  (teamPerf?.members || [])
-                    .filter((m) => roleFilter === 'all' || m.role === roleFilter)
-                    .map((member) => (
-                      <tr key={member.id} className="hover:bg-row-hover transition">
-                        <td className="py-3 px-3">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`w-2 h-2 rounded-full flex-shrink-0 ${
-                                member.isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-tx-subtle'
-                              }`}
-                              title={member.isOnline ? 'Active Online Now' : 'Offline'}
-                            />
-                            <div>
-                              <div className="font-serif font-bold text-tx text-xs">{member.name}</div>
-                              <div className="text-[10px] text-tx-subtle mono flex items-center gap-1.5">
-                                <span className="uppercase font-semibold text-[9px] px-1 py-0.2 bg-surface-2 border border-border rounded">
-                                  {member.role}
-                                </span>
-                                <span>{member.email}</span>
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-
-                        <td className="py-3 px-3">
-                          <span className="font-mono font-bold text-tx text-xs block">
-                            {member.screenTimeFormatted || '0m'}
-                          </span>
-                          <span className="text-[10px] text-tx-muted block">
-                            {member.isOnline ? '🟢 Live on screen' : 'Offline'}
-                          </span>
-                        </td>
-
-                        <td className="py-3 px-3 font-mono text-center font-bold text-tx">
-                          {member.leadsClicked || 0}
-                        </td>
-
-                        <td className="py-3 px-3 font-mono text-center font-bold text-tx">
-                          {member.whatsappSent || 0}
-                        </td>
-
-                        <td className="py-3 px-3 font-mono text-center font-bold text-tx">
-                          {member.callsMade || 0}
-                        </td>
-
-                        <td className="py-3 px-3 font-mono text-center font-bold text-tx">
-                          {member.tasksCompleted || 0}
-                        </td>
-
-                        <td className="py-3 px-3 text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleOpenUserAudit(member)}
-                            className="text-[11px] py-1 px-2"
-                            title="View exact timeline of clicked leads and actions"
-                          >
-                            <Eye className="w-3 h-3 mr-1" />
-                            <span>Audit Trail</span>
-                          </Button>
-                        </td>
-                      </tr>
-                    ))
-                ) : (
-                  teamStats.map((agent) => (
-                    <tr key={agent.userId} className="hover:bg-row-hover transition">
-                      <td className="py-3 px-3">
-                        <div className="font-serif font-semibold text-tx">{agent.name}</div>
-                        <div className="text-[11px] text-tx-subtle">{agent.role}</div>
-                      </td>
-                      <td className="py-3 px-3 font-mono text-tx">{formatMins(agent.activeMinutesToday)}</td>
-                      <td className="py-3 px-3 font-mono text-center text-tx">{agent.leadsScraped || 0}</td>
-                      <td className="py-3 px-3 font-mono text-center text-tx">{agent.whatsappCount || 0}</td>
-                      <td className="py-3 px-3 font-mono text-center text-tx">{agent.callsCount || 0}</td>
-                      <td className="py-3 px-3 font-mono text-center text-tx font-bold">{agent.wonCount || 0}</td>
-                      <td className="py-3 px-3 text-right">
-                        <Button variant="ghost" size="sm" className="text-[11px] py-1 px-2">
-                          Audit
-                        </Button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+        {/* Team presence & activity (span 7) */}
+        <TeamPresenceCard className="lg:col-span-7" />
 
         {/* Task Delegation Board (span 5) */}
         <Card className="lg:col-span-5 p-6 flex flex-col justify-between space-y-4">
@@ -992,79 +841,6 @@ export const DashboardPage: React.FC = () => {
         </form>
       </Modal>
 
-      {/* Team Member Activity & Leads Audit Modal */}
-      {selectedUserAudit && (
-        <Modal
-          isOpen={true}
-          onClose={() => setSelectedUserAudit(null)}
-          title={`Activity Audit Trail: ${selectedUserAudit.name} (${selectedUserAudit.role})`}
-        >
-          <div className="space-y-4">
-            <div className="p-3 bg-surface-2 border border-border rounded-xl flex items-center justify-between text-xs">
-              <div>
-                <span className="font-bold text-tx block">{selectedUserAudit.name}</span>
-                <span className="text-[11px] text-tx-muted font-mono">{selectedUserAudit.email}</span>
-              </div>
-              <div className="text-right">
-                <span className="font-mono font-bold text-tx block">
-                  {selectedUserAudit.screenTimeFormatted} screen time
-                </span>
-                <span className="text-[10px] text-tx-muted">
-                  {selectedUserAudit.isOnline ? '🟢 Online Now' : 'Offline'}
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <span className="text-xs uppercase tracking-wider font-semibold text-tx-muted block">
-                Recent Actions &amp; Clicked Leads (Today)
-              </span>
-
-              {loadingAudit ? (
-                <div className="py-8 text-center text-xs text-tx-muted space-y-2">
-                  <div className="w-6 h-6 border-2 border-tx border-t-transparent rounded-full animate-spin mx-auto" />
-                  <p>Loading activity trail...</p>
-                </div>
-              ) : userAuditLogs.length === 0 ? (
-                <div className="py-8 text-center text-xs text-tx-muted bg-surface-2 border border-border rounded-xl">
-                  No activities recorded yet for this session.
-                </div>
-              ) : (
-                <div className="max-h-72 overflow-y-auto space-y-2">
-                  {userAuditLogs.map((log) => (
-                    <div
-                      key={log.id}
-                      className="p-2.5 bg-surface-2 border border-border rounded-xl flex items-center justify-between gap-3 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <span className="font-semibold text-tx block truncate">
-                          {log.title}
-                        </span>
-                        <span className="text-[10px] text-tx-muted font-mono block">
-                          Entity: {log.entity} {log.entityId ? `• ID: ${log.entityId.slice(0, 8)}...` : ''}
-                        </span>
-                      </div>
-                      <span className="text-[10px] text-tx-subtle font-mono flex-shrink-0">
-                        {new Date(log.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="pt-2 flex justify-end border-t border-border">
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setSelectedUserAudit(null)}
-              >
-                Close Audit
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      )}
     </div>
   );
 };
