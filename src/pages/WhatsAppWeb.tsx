@@ -88,9 +88,6 @@ export const WhatsAppWebPage: React.FC = () => {
   const [waConnected, setWaConnected] = useState(false);
   const [waPhone, setWaPhone] = useState<string | null>(null);
 
-  // Embedded iframe attempt
-  const [embedIframe, setEmbedIframe] = useState(false);
-
   // Load leads
   const fetchLeads = async () => {
     setLoadingLeads(true);
@@ -112,9 +109,11 @@ export const WhatsAppWebPage: React.FC = () => {
   const checkStatus = async () => {
     try {
       const res = await api.get<any>('/whatsapp/status');
-      if (res?.data?.status === 'connected') {
+      // apiFetch already unwraps `data`, but tolerate both shapes
+      const st = res?.data !== undefined ? res.data : res;
+      if (st?.status === 'connected') {
         setWaConnected(true);
-        setWaPhone(res.data.phone);
+        setWaPhone(st.phone ?? null);
       } else {
         setWaConnected(false);
         setWaPhone(null);
@@ -365,54 +364,21 @@ export const WhatsAppWebPage: React.FC = () => {
                   <div className="p-4 rounded-card border border-border bg-surface-2 space-y-2">
                     <div className="flex items-center gap-2 text-xs font-bold text-tx">
                       <Globe className="w-4 h-4 text-blue-500" />
-                      <span>In-Page Embedded Iframe</span>
+                      <span>In-page embed not possible</span>
                     </div>
                     <p className="text-[11px] text-tx-muted leading-relaxed">
-                      Toggle in-app embedded frame directly below. (Note: Meta default security blocks standard iframes; if your browser blocks it, use the Dedicated Window above).
+                      WhatsApp blocks embedding (X-Frame-Options / frame-ancestors), so it cannot be shown inside the CRM page. Use the pinned window, or link your number via the Pairing Code Gateway for server-side messaging.
                     </p>
                     <Button
                       variant="ghost"
-                      onClick={() => setEmbedIframe(!embedIframe)}
+                      onClick={() => setShowConnectModal(true)}
                       size="sm"
                       className="w-full mt-2 border border-border"
                     >
-                      <span>{embedIframe ? 'Hide Embedded Frame' : 'Show In-Page Iframe'}</span>
+                      <span>Open Pairing Code Gateway</span>
                     </Button>
                   </div>
                 </div>
-
-                {/* Embedded Iframe Container */}
-                {embedIframe && (
-                  <div className="mt-4 border border-border rounded-card overflow-hidden bg-canvas">
-                    <div className="p-2.5 bg-surface-2 border-b border-border flex items-center justify-between text-xs text-tx-muted">
-                      <span className="mono">https://web.whatsapp.com</span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => openWhatsAppWebDock()}
-                        className="h-7 text-[11px]"
-                      >
-                        <ExternalLink className="w-3 h-3 mr-1" />
-                        <span>Pop-out Window</span>
-                      </Button>
-                    </div>
-                    <div className="relative w-full h-[650px] bg-canvas flex items-center justify-center">
-                      <iframe
-                        src="https://web.whatsapp.com"
-                        title="WhatsApp Web Official Embed"
-                        className="w-full h-full border-0"
-                        allow="camera; microphone; clipboard-read; clipboard-write; notifications"
-                        sandbox="allow-same-origin allow-scripts allow-popups allow-forms allow-modals"
-                      />
-                    </div>
-                    <div className="p-3 bg-surface-2/60 border-t border-border text-[11px] text-tx-subtle leading-relaxed flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 flex-shrink-0 text-amber-500" />
-                      <span>
-                        If WhatsApp shows a blank page or "refused to connect", WhatsApp's security header (<code>X-Frame-Options: DENY</code>) is active in your browser. Simply click <strong>"Open WhatsApp Web Window"</strong> above to run it in 1-click companion mode!
-                      </span>
-                    </div>
-                  </div>
-                )}
               </Card>
 
               {/* Quick Instructions Card */}

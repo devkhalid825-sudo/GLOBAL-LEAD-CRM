@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { apiFetch } from '../api/client.js';
+import { apiFetchEnvelope as apiFetch } from '../api/client.js';
 import {
   BarChart3,
   TrendingUp,

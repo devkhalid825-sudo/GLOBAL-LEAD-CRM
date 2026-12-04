@@ -53,10 +53,22 @@ async function refreshTokens(): Promise<string | null> {
   return refreshPromise;
 }
 
+/**
+ * Same as apiFetch but returns the full response body (e.g. { success, data, ... }).
+ * Pages written against the `{ success, data }` envelope must use this one; apiFetch unwraps `data`.
+ */
+export async function apiFetchEnvelope<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  return requestJson<T>(endpoint, options, true);
+}
+
 export async function apiFetch<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
+  return requestJson<T>(endpoint, options, false);
+}
+
+async function requestJson<T>(endpoint: string, options: RequestInit, envelope: boolean): Promise<T> {
   const url = endpoint.startsWith('http') ? endpoint : `${API_BASE}/api${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
   
   const headers = new Headers(options.headers || {});
@@ -89,6 +101,7 @@ export async function apiFetch<T>(
     throw new Error(data.error || `HTTP ${response.status}: Request failed`);
   }
 
+  if (envelope) return data as T;
   return data.data !== undefined ? data.data : data;
 }
 

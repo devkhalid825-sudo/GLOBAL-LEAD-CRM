@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
+import { getAllCountries } from '../lib/countries.js';
 import {
   Compass,
   Play,
@@ -92,7 +93,7 @@ const FALLBACK_CITIES: Record<string, CityItem[]> = {
 };
 
 export const LeadFinderPage: React.FC = () => {
-  const [countries, setCountries] = useState<CountryItem[]>(FALLBACK_COUNTRIES);
+  const [countries, setCountries] = useState<CountryItem[]>(() => getAllCountries());
   const [cities, setCities] = useState<CityItem[]>(FALLBACK_CITIES['AE']);
   const [categories, setCategories] = useState<CategoryItem[]>(FALLBACK_CATEGORIES);
   const [jobs, setJobs] = useState<any[]>([]);
@@ -130,12 +131,22 @@ export const LeadFinderPage: React.FC = () => {
       ]);
 
       if (countriesRes.status === 'fulfilled' && Array.isArray(countriesRes.value) && countriesRes.value.length > 0) {
-        setCountries(countriesRes.value);
+        // Merge backend list with the full world list so every country stays selectable
+        const merged = new Map<string, CountryItem>();
+        getAllCountries().forEach((c) => merged.set(c.code, c));
+        countriesRes.value.forEach((c) => merged.set(c.code, c));
+        setCountries(Array.from(merged.values()).sort((a, b) => a.name.localeCompare(b.name)));
       }
       if (categoriesRes.status === 'fulfilled' && Array.isArray(categoriesRes.value) && categoriesRes.value.length > 0) {
         setCategories(categoriesRes.value);
       }
     } catch {}
+  };
+
+  const useFallbackCities = (countryCode: string) => {
+    const list = FALLBACK_CITIES[countryCode] || [];
+    setCities(list);
+    setSelectedCity(list.length > 0 ? list[0].name : '');
   };
 
   const fetchCities = async (countryCode: string) => {
@@ -144,15 +155,11 @@ export const LeadFinderPage: React.FC = () => {
       if (Array.isArray(res) && res.length > 0) {
         setCities(res);
         setSelectedCity(res[0].name);
-      } else if (FALLBACK_CITIES[countryCode]) {
-        setCities(FALLBACK_CITIES[countryCode]);
-        setSelectedCity(FALLBACK_CITIES[countryCode][0].name);
+      } else {
+        useFallbackCities(countryCode);
       }
     } catch {
-      if (FALLBACK_CITIES[countryCode]) {
-        setCities(FALLBACK_CITIES[countryCode]);
-        setSelectedCity(FALLBACK_CITIES[countryCode][0].name);
-      }
+      useFallbackCities(countryCode);
     }
   };
 
@@ -214,11 +221,16 @@ export const LeadFinderPage: React.FC = () => {
   }, [selectedCountry]);
 
   const handleStartSearch = async () => {
+    if (!selectedCity.trim()) {
+      setNotice('Please enter a city / location first.');
+      return;
+    }
     setStarting(true);
     try {
       const res = await api.post<any>('/finder/jobs/start', {
         country: selectedCountry,
-        city: selectedCity,
+        city: selectedCity.trim(),
+        radiusKm: searchRadius,
         categoryId: selectedCategory,
         providerId: selectedSource,
       });
@@ -335,7 +347,7 @@ export const LeadFinderPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
-            <div className="sm:col-span-8 space-y-1.5">
+            <div className="sm:col-span-6 space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs text-tx-muted font-medium">Search query &amp; industry</label>
                 <button
@@ -358,19 +370,35 @@ export const LeadFinderPage: React.FC = () => {
               </select>
             </div>
 
-            <div className="sm:col-span-4 space-y-1.5">
-              <label className="text-xs text-tx-muted font-medium block">City / Location</label>
+            <div className="sm:col-span-3 space-y-1.5">
+              <label className="text-xs text-tx-muted font-medium block">Country</label>
               <select
-                value={selectedCity}
-                onChange={(e) => setSelectedCity(e.target.value)}
+                value={selectedCountry}
+                onChange={(e) => setSelectedCountry(e.target.value)}
                 className="input-luxury text-xs py-2.5 font-medium"
               >
-                {cities.map((city) => (
-                  <option key={city.id} value={city.name}>
-                    {city.name}, {selectedCountry}
+                {countries.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name}
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="sm:col-span-3 space-y-1.5">
+              <label className="text-xs text-tx-muted font-medium block">City / Area</label>
+              <input
+                list="finder-city-suggestions"
+                value={selectedCity}
+                onChange={(e) => setSelectedCity(e.target.value)}
+                placeholder="Type any city or area"
+                className="input-luxury text-xs py-2.5 font-medium"
+              />
+              <datalist id="finder-city-suggestions">
+                {cities.map((city) => (
+                  <option key={city.id} value={city.name} />
+                ))}
+              </datalist>
             </div>
           </div>
 
@@ -379,7 +407,7 @@ export const LeadFinderPage: React.FC = () => {
             label={`Search radius: ${searchRadius} km`}
             valueDisplay={`${searchRadius} km`}
             min={1}
-            max={100}
+            max={50}
             value={searchRadius}
             onChange={(e) => setSearchRadius(Number(e.target.value))}
           />

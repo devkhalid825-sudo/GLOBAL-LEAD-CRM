@@ -1,3 +1,5 @@
+import { CallRoom } from '../components/call/CallRoom.js';
+import { newRoomCode, roomCodeFromUrl, roomUrl as buildRoomUrl } from '../lib/socketBase.js';
 import React, { useEffect, useState, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { api, getAccessToken } from '../api/client.js';
@@ -295,8 +297,8 @@ export const ChatPage: React.FC = () => {
   const handleStartInternalCall = async (mode: 'voice' | 'video') => {
     if (!activeConv) return;
     setShowAttachmentMenu(false);
-    const roomCode = Math.random().toString(36).substring(2, 9);
-    const roomUrl = `https://meet.jit.si/GlobalCRM-Internal-${roomCode}`;
+    const roomCode = newRoomCode();
+    const roomUrl = buildRoomUrl(roomCode);
     const callTitle =
       mode === 'voice'
         ? `📞 CRM Voice Call: ${activeConv.name || 'Team'}`
@@ -330,7 +332,7 @@ export const ChatPage: React.FC = () => {
     setActiveCall({
       isOpen: true,
       mode: mode || 'video',
-      roomCode: url.split('-').pop() || 'call',
+      roomCode: roomCodeFromUrl(url),
       roomUrl: url,
       title: title || 'Live CRM Session',
     });
@@ -1125,61 +1127,16 @@ export const ChatPage: React.FC = () => {
         </form>
       </Modal>
 
-      {/* In-CRM Live Audio/Video WebRTC Calling Session */}
+      {/* In-CRM Live Audio/Video call on our own server (WebRTC) */}
       {activeCall && (
-        <Modal
-          isOpen={true}
-          onClose={() => setActiveCall(null)}
-          title={`CRM-to-CRM Live Call: ${activeConv?.name || 'Team Session'}`}
-        >
-          <div className="space-y-3">
-            <div className="flex items-center justify-between p-3 bg-surface-2 border border-border rounded-xl">
-              <div className="flex items-center gap-2.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                <div>
-                  <span className="text-xs font-bold text-tx block">{activeCall.title}</span>
-                  <span className="text-[10px] text-tx-muted font-mono">
-                    Room: {activeCall.roomCode} • Encrypted In-CRM Direct Line
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => window.open(activeCall.roomUrl, '_blank')}
-                  title="Open in new window"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={() => setActiveCall(null)}
-                  className="bg-red-600 hover:bg-red-700 text-white font-semibold"
-                >
-                  <Phone className="w-3.5 h-3.5 mr-1" />
-                  <span>End Call</span>
-                </Button>
-              </div>
-            </div>
-
-            {/* Embedded WebRTC Call Window */}
-            <div className="rounded-xl overflow-hidden border border-border bg-black aspect-video relative">
-              <iframe
-                src={`${activeCall.roomUrl}#config.prejoinPageEnabled=false&config.startWithAudioMuted=false&config.disableDeepLinking=true`}
-                allow="camera; microphone; display-capture; autoplay; clipboard-write"
-                className="w-full h-[460px] border-0"
-                title="Internal CRM Call Room"
-              />
-            </div>
-            <p className="text-[11px] text-tx-muted text-center leading-relaxed">
-              Internal encrypted call session between {user?.name || 'You'} and thread members. No external app required.
-            </p>
-          </div>
-        </Modal>
+        <div className="fixed inset-0 z-50 bg-black">
+          <CallRoom
+            roomId={activeCall.roomCode}
+            title={activeCall.title}
+            voiceOnly={activeCall.mode === 'voice'}
+            onLeave={() => setActiveCall(null)}
+          />
+        </div>
       )}
     </Card>
   );

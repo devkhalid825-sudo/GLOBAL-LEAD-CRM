@@ -17,6 +17,7 @@ import { MeetingsPage } from './pages/Meetings.js';
 import { ProposalsPage } from './pages/Proposals.js';
 import { PublicProposalPage } from './pages/PublicProposal.js';
 import { WhatsAppWebPage } from './pages/WhatsAppWeb.js';
+import { CallRoomPage } from './pages/CallRoomPage.js';
 
 // Console Pages (Phase 1)
 import { IntegrationsPage } from './pages/console/Integrations.js';
@@ -32,6 +33,7 @@ export const AppRoutes: React.FC = () => {
       {/* Public Routes */}
       <Route path="/login" element={<LoginPage />} />
       <Route path="/p/:token" element={<PublicProposalPage />} />
+      <Route path="/room/:code" element={<CallRoomPage />} />
 
       {/* Authenticated Workspace */}
       <Route
