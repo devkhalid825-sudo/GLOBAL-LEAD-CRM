@@ -1,7 +1,18 @@
-# Global Lead CRM - Robots.txt
 User-agent: *
-Allow: /
+Allow: /login
+Allow: /$
+Disallow: /dashboard
+Disallow: /finder
+Disallow: /leads
+Disallow: /whatsapp-web
+Disallow: /inbox
+Disallow: /chat
+Disallow: /social
+Disallow: /meetings
+Disallow: /proposals
+Disallow: /followups
+Disallow: /reports
 Disallow: /console/
+Disallow: /p/
+Disallow: /room/
 Disallow: /api/
-
-Sitemap: https://globalcrm.io/sitemap.xml
