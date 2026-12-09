@@ -82,7 +82,8 @@ export const MeetingsPage: React.FC = () => {
   const [activeRoom, setActiveRoom] = useState<{ code: string; title: string } | null>(null);
 
   // Share-link dialog shown right after a meeting link is created
-  const [share, setShare] = useState<{ link: string; title: string; time?: string } | null>(null);
+  const [share, setShare] = useState<{ link: string; title: string; time?: string; invite?: string } | null>(null);
+  const [inviteEmail, setInviteEmail] = useState('');
   const [shareCopied, setShareCopied] = useState(false);
 
   // Schedule modal
@@ -150,6 +151,7 @@ export const MeetingsPage: React.FC = () => {
 
   const openScheduleModal = () => {
     setRoomLink(roomUrl(newRoomCode()));
+    setInviteEmail('');
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
     tomorrow.setHours(14, 0, 0, 0);
@@ -198,6 +200,25 @@ export const MeetingsPage: React.FC = () => {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  const describeInvite = (inv: any): string | undefined => {
+    if (!inv) return undefined;
+    return inv.delivered
+      ? `Invite email sent to ${inv.to}.`
+      : `Invite email to ${inv.to} was NOT delivered${inv.notice ? ` (${inv.notice})` : ''}. Share the link manually.`;
+  };
+
+  const handleEmailInvite = async (m: Meeting) => {
+    const suggested = m.lead?.emails?.[0] || '';
+    const email = window.prompt('Send the meeting invite to which email?', suggested);
+    if (!email) return;
+    try {
+      const res = await apiFetch<any>(`/meetings/${m.id}/invite`, { method: 'POST', body: JSON.stringify({ email }) });
+      setNotice(describeInvite(res?.data ?? res) || 'Invite processed.');
+    } catch (err: any) {
+      setNotice(`Invite failed: ${err.message}`);
+    }
+  };
+
   const handleSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!startTime) return setError('Please select a meeting time.');
@@ -215,11 +236,14 @@ export const MeetingsPage: React.FC = () => {
           startTime: new Date(startTime).toISOString(),
           notes: meetingTargetType === 'team' && person ? `Meeting with: ${person}\n${notes}` : notes,
           meetLink: finalLink,
+          inviteEmail: inviteEmail.trim() || undefined,
+          guestName: person || undefined,
         }),
       });
       if (res?.success !== false) {
         setIsModalOpen(false);
-        setShare({ link: finalLink, title, time: new Date(startTime).toLocaleString() });
+        const inv = res?.invite ?? res?.data?.invite;
+        setShare({ link: finalLink, title, time: new Date(startTime).toLocaleString(), invite: describeInvite(inv) });
         loadMeetings();
       }
     } catch (err: any) {
@@ -408,6 +432,10 @@ export const MeetingsPage: React.FC = () => {
                         {copiedId === m.id ? <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 mr-1" />}
                         <span>{copiedId === m.id ? 'Copied' : 'Copy link'}</span>
                       </Button>
+                      <Button variant="ghost" size="sm" onClick={() => handleEmailInvite(m)} className="border border-border">
+                        <Mail className="w-3.5 h-3.5 mr-1" />
+                        <span>Email invite</span>
+                      </Button>
                       <Button
                         variant="ghost"
                         size="sm"
@@ -517,6 +545,21 @@ export const MeetingsPage: React.FC = () => {
             required
           />
 
+          <Input
+            type="email"
+            label="Send invite to (email)"
+            placeholder={
+              meetingTargetType === 'crm'
+                ? availableLeads.find((l) => l.id === selectedLeadId)?.emails?.[0] || 'client@example.com'
+                : 'participant@example.com'
+            }
+            value={inviteEmail}
+            onChange={(e) => setInviteEmail(e.target.value)}
+          />
+          <p className="text-[11px] text-tx-subtle -mt-2">
+            The link and time are emailed automatically. For CRM clients, leave empty to use the lead's saved email.
+          </p>
+
           <div>
             <label className="block text-xs font-medium text-tx-muted mb-1.5">Room link (hosted on this CRM)</label>
             <div className="flex gap-2">
@@ -547,6 +590,9 @@ export const MeetingsPage: React.FC = () => {
               <span className="font-semibold text-tx">{share.title}</span>
               {share.time ? ` · ${share.time}` : ''}
             </div>
+            {share.invite && (
+              <div className="p-3 rounded-xl border border-border bg-surface-2 text-xs text-tx">{share.invite}</div>
+            )}
             <div>
               <label className="block text-xs font-medium text-tx-muted mb-1.5">Share this link — anyone can join from the browser</label>
               <div className="flex gap-2">

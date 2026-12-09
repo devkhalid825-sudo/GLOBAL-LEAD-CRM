@@ -14,6 +14,7 @@ import { ReportsPage } from './pages/Reports.js';
 import { InboxPage } from './pages/Inbox.js';
 import { FollowupsPage } from './pages/Followups.js';
 import { MeetingsPage } from './pages/Meetings.js';
+import { SocialLeadsPage } from './pages/SocialLeads.js';
 import { ProposalsPage } from './pages/Proposals.js';
 import { PublicProposalPage } from './pages/PublicProposal.js';
 import { WhatsAppWebPage } from './pages/WhatsAppWeb.js';
@@ -53,6 +54,7 @@ export const AppRoutes: React.FC = () => {
         <Route path="inbox" element={<InboxPage />} />
         <Route path="chat" element={<ChatPage />} />
         <Route path="meetings" element={<MeetingsPage />} />
+        <Route path="social" element={<SocialLeadsPage />} />
         <Route path="proposals" element={<ProposalsPage />} />
         <Route path="followups" element={<FollowupsPage />} />
         <Route path="reports" element={<ReportsPage />} />
