@@ -53,7 +53,7 @@ const ago = (iso: string) => {
 export const SocialLeadsPage: React.FC = () => {
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('all');
-  const [minScore, setMinScore] = useState(0);
+  const [minScore, setMinScore] = useState(40);
   const [posts, setPosts] = useState<SocialPost[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [watches, setWatches] = useState<Watch[]>([]);
@@ -216,6 +216,14 @@ export const SocialLeadsPage: React.FC = () => {
             <span>Add</span>
           </Button>
         </form>
+        <div className="flex flex-wrap gap-1.5 items-center text-[11px] text-tx-subtle">
+          <span>Quick add:</span>
+          {['need a website', 'looking for a web developer', 'need a mobile app developer', 'looking for a CRM', 'need a freelancer', 'looking for an SEO expert'].map((k) => (
+            <button key={k} type="button" onClick={() => setNewQuery(k)} className="px-2 py-1 rounded-full border border-border hover:text-tx">
+              {k}
+            </button>
+          ))}
+        </div>
         {watches.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {watches.map((w) => (
@@ -260,8 +268,8 @@ export const SocialLeadsPage: React.FC = () => {
         <label className="flex items-center gap-2 text-xs text-tx-muted">
           Min score
           <select value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} className="input-luxury text-xs w-24">
-            <option value={0}>Any</option>
-            <option value={40}>40+</option>
+            <option value={0}>Any (show everything)</option>
+            <option value={40}>40+ (likely clients)</option>
             <option value={70}>70+ (hot)</option>
           </select>
         </label>
@@ -295,6 +303,15 @@ export const SocialLeadsPage: React.FC = () => {
               {p.title && <h3 className="font-serif font-semibold text-tx text-sm">{p.title}</h3>}
               <p className="text-xs text-tx-muted whitespace-pre-line line-clamp-5">{p.body || '(no text)'}</p>
               {p.scoreReason && <p className="text-[11px] text-tx-subtle italic">AI: {p.scoreReason}</p>}
+              <a
+                href={p.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block text-[11px] font-mono text-emerald-500 hover:underline truncate"
+                title="Original post (reference)"
+              >
+                🔗 {p.url}
+              </a>
 
               {draft?.id === p.id && (
                 <div className="p-3 rounded-xl border border-border bg-surface-2 space-y-2">

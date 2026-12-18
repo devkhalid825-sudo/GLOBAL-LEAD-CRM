@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, Eye, MessageCircle, Phone, CheckSquare, Search, Clock, LogIn, Settings2, Mail, Trophy, Flame } from 'lucide-react';
+import { Activity, Eye, MessageCircle, Mail, Phone, CheckSquare, Search, Clock, LogIn, Settings2, Radio, WifiOff, Timer, ChevronRight } from 'lucide-react';
 import { api } from '../../api/client.js';
 import { Card, Button, Modal } from '../ui/index.js';
 import { fmtAgo, fmtDuration, fmtWhen } from '../../lib/duration.js';
@@ -40,9 +40,6 @@ interface Summary {
 }
 
 const DAY_TARGET = 8 * 3600;
-const actionsOf = (m: Pick<Member, 'leadsClicked' | 'whatsappSent' | 'emailsSent' | 'callsMade' | 'tasksCompleted'>) =>
-  m.leadsClicked + m.whatsappSent + m.emailsSent + m.callsMade + m.tasksCompleted;
-type SortKey = 'smart' | 'actions' | 'time' | 'name';
 const hue = (s: string) => {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
@@ -68,10 +65,23 @@ const pageLabel = (p: string | null) => {
   return map[seg] || seg;
 };
 
+const ROLE_STYLE: Record<string, string> = {
+  admin: 'bg-violet-500/15 text-violet-400 border-violet-500/30',
+  manager: 'bg-sky-500/15 text-sky-400 border-sky-500/30',
+  sales: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+  viewer: 'bg-zinc-500/15 text-tx-muted border-border',
+};
+
+const RoleBadge: React.FC<{ role: string }> = ({ role }) => (
+  <span className={`inline-block uppercase tracking-wide text-[9px] font-bold px-1.5 py-0.5 rounded border ${ROLE_STYLE[role] || ROLE_STYLE.viewer}`}>
+    {role}
+  </span>
+);
+
 const Avatar: React.FC<{ m: Pick<Member, 'id' | 'name' | 'isOnline'>; size?: number }> = ({ m, size = 36 }) => (
   <div className="relative flex-shrink-0">
     <div
-      className="rounded-full flex items-center justify-center font-bold text-white"
+      className={`rounded-full flex items-center justify-center font-bold text-white ${m.isOnline ? 'ring-2 ring-emerald-500/60 ring-offset-2 ring-offset-surface-1' : ''}`}
       style={{ width: size, height: size, background: `hsl(${hue(m.id)} 55% 38%)`, fontSize: size * 0.4 }}
     >
       {m.name.charAt(0).toUpperCase()}
@@ -87,27 +97,39 @@ const StatusBlock: React.FC<{ m: Member; now: number }> = ({ m, now }) => {
   if (m.isOnline) {
     const secs = m.onlineSince ? Math.round((now - new Date(m.onlineSince).getTime()) / 1000) : m.onlineForSeconds;
     return (
-      <div>
-        <div className="flex items-center gap-1.5 text-emerald-500 font-semibold text-xs">
+      <div className="space-y-1">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 font-semibold text-[11px]">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
           Online
-        </div>
-        <div className="text-[10px] text-tx-muted mt-0.5">for {fmtDuration(secs)}</div>
-        {pageLabel(m.currentPath) && <div className="text-[10px] text-tx-subtle">on {pageLabel(m.currentPath)}</div>}
+        </span>
+        <div className="text-[11px] text-tx-muted whitespace-nowrap">for {fmtDuration(secs)}</div>
+        {pageLabel(m.currentPath) && <div className="text-[10px] text-tx-subtle whitespace-nowrap">on {pageLabel(m.currentPath)}</div>}
       </div>
     );
   }
   return (
-    <div title={m.lastSeenAt ? new Date(m.lastSeenAt).toLocaleString() : undefined}>
-      <div className="flex items-center gap-1.5 text-tx-muted font-semibold text-xs">
+    <div className="space-y-1" title={m.lastSeenAt ? new Date(m.lastSeenAt).toLocaleString() : undefined}>
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-2 border border-border text-tx-muted font-semibold text-[11px]">
         <span className="w-1.5 h-1.5 rounded-full bg-zinc-500" />
         Offline
-      </div>
-      <div className="text-[10px] text-tx-muted mt-0.5">{m.lastSeenAt ? `seen ${fmtAgo(m.lastSeenAt, now)}` : 'never seen'}</div>
-      {m.lastSeenAt && <div className="text-[10px] text-tx-subtle">{fmtWhen(m.lastSeenAt)}</div>}
+      </span>
+      <div className="text-[11px] text-tx-muted whitespace-nowrap">{m.lastSeenAt ? `Last seen ${fmtAgo(m.lastSeenAt, now)}` : 'Never seen'}</div>
+      {m.lastSeenAt && <div className="text-[10px] text-tx-subtle whitespace-nowrap">{fmtWhen(m.lastSeenAt)}</div>}
     </div>
   );
 };
+
+const StatChip: React.FC<{ icon: React.ReactNode; value: number; label: string }> = ({ icon, value, label }) => (
+  <span
+    title={`${label}: ${value}`}
+    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-mono ${
+      value > 0 ? 'bg-surface-2 border-border text-tx font-semibold' : 'border-transparent text-tx-subtle opacity-50'
+    }`}
+  >
+    {icon}
+    {value}
+  </span>
+);
 
 export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className = '' }) => {
   const [members, setMembers] = useState<Member[]>([]);
@@ -117,7 +139,6 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
   const [role, setRole] = useState<'all' | 'sales' | 'manager' | 'admin' | 'viewer'>('all');
   const [status, setStatus] = useState<'all' | 'online' | 'offline'>('all');
   const [q, setQ] = useState('');
-  const [sort, setSort] = useState<SortKey>('smart');
   const [selected, setSelected] = useState<Member | null>(null);
   const [history, setHistory] = useState<any | null>(null);
   const [activities, setActivities] = useState<any[]>([]);
@@ -170,19 +191,8 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
       .filter((m) => role === 'all' || m.role === role)
       .filter((m) => status === 'all' || (status === 'online' ? m.isOnline : !m.isOnline))
       .filter((m) => !term || m.name.toLowerCase().includes(term) || m.email.toLowerCase().includes(term))
-      .sort((a, b) => {
-        if (sort === 'actions') return actionsOf(b) - actionsOf(a);
-        if (sort === 'time') return b.todaySeconds - a.todaySeconds;
-        if (sort === 'name') return a.name.localeCompare(b.name);
-        return Number(b.isOnline) - Number(a.isOnline) || b.todaySeconds - a.todaySeconds;
-      });
-  }, [members, role, status, q, sort]);
-
-  const leaders = useMemo(
-    () => [...members].filter((m) => actionsOf(m) > 0).sort((a, b) => actionsOf(b) - actionsOf(a)).slice(0, 3),
-    [members]
-  );
-  const teamActions = members.reduce((n, m) => n + actionsOf(m), 0);
+      .sort((a, b) => Number(b.isOnline) - Number(a.isOnline) || b.todaySeconds - a.todaySeconds);
+  }, [members, role, status, q]);
 
   const count = (r: string) => members.filter((m) => m.role === r).length;
   const teamToday = members.reduce((s, m) => s + m.todaySeconds, 0);
@@ -204,7 +214,7 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
   return (
     <Card className={`p-0 overflow-hidden ${className}`}>
       {/* header */}
-      <div className="p-5 pb-4 border-b border-border space-y-4">
+      <div className="p-4 sm:p-5 pb-4 border-b border-border space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
@@ -218,49 +228,35 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
           </Link>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
-            <div className="text-2xl font-bold text-emerald-500 leading-none">{summary?.activeNow ?? online}</div>
-            <div className="text-[11px] text-tx-muted mt-1">Online now</div>
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 sm:p-3.5 flex items-center gap-3">
+            <div className="hidden sm:flex w-9 h-9 rounded-lg bg-emerald-500/15 items-center justify-center flex-shrink-0">
+              <Radio className="w-4 h-4 text-emerald-500" />
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-emerald-500 leading-none">{summary?.activeNow ?? online}</div>
+              <div className="text-[11px] text-tx-muted mt-1">Online now</div>
+            </div>
           </div>
-          <div className="rounded-xl border border-border bg-surface-2 p-3">
-            <div className="text-2xl font-bold text-tx leading-none">{summary ? summary.totalStaff - summary.activeNow : members.length - online}</div>
-            <div className="text-[11px] text-tx-muted mt-1">Offline</div>
+          <div className="rounded-xl border border-border bg-surface-2 p-3 sm:p-3.5 flex items-center gap-3">
+            <div className="hidden sm:flex w-9 h-9 rounded-lg bg-surface-1 border border-border items-center justify-center flex-shrink-0">
+              <WifiOff className="w-4 h-4 text-tx-muted" />
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-tx leading-none">{summary ? summary.totalStaff - summary.activeNow : members.length - online}</div>
+              <div className="text-[11px] text-tx-muted mt-1">Offline</div>
+            </div>
           </div>
-          <div className="rounded-xl border border-border bg-surface-2 p-3">
-            <div className="text-2xl font-bold text-tx leading-none">{fmtDuration(teamToday)}</div>
-            <div className="text-[11px] text-tx-muted mt-1">Team time today</div>
-          </div>
-          <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-3">
-            <div className="text-2xl font-bold text-indigo-400 leading-none">{teamActions}</div>
-            <div className="text-[11px] text-tx-muted mt-1">Actions today</div>
+          <div className="rounded-xl border border-border bg-surface-2 p-3 sm:p-3.5 flex items-center gap-3">
+            <div className="hidden sm:flex w-9 h-9 rounded-lg bg-surface-1 border border-border items-center justify-center flex-shrink-0">
+              <Timer className="w-4 h-4 text-tx-muted" />
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-tx leading-none">{fmtDuration(teamToday)}</div>
+              <div className="text-[11px] text-tx-muted mt-1">Team time today</div>
+            </div>
           </div>
         </div>
-
-        {leaders.length > 0 && (
-          <div className="rounded-xl border border-amber-500/25 bg-gradient-to-r from-amber-500/10 to-transparent p-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-amber-500 mb-2">
-              <Trophy className="w-3.5 h-3.5" /> Top performers today
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {leaders.map((m, i) => (
-                <button
-                  key={m.id}
-                  onClick={() => openDetail(m)}
-                  className="flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-surface-1 border border-border hover:border-amber-500/50 transition"
-                >
-                  <span className="text-sm">{['🥇', '🥈', '🥉'][i]}</span>
-                  <Avatar m={m} size={24} />
-                  <span className="text-xs font-semibold text-tx">{m.name.split(' ')[0]}</span>
-                  <span className="flex items-center gap-0.5 text-[11px] font-mono text-amber-500">
-                    <Flame className="w-3 h-3" />
-                    {actionsOf(m)}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
 
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -269,7 +265,7 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
             <Pillbtn on={role === 'manager'} onClick={() => setRole('manager')}>Managers ({count('manager')})</Pillbtn>
             <Pillbtn on={role === 'admin'} onClick={() => setRole('admin')}>Admins ({count('admin')})</Pillbtn>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center p-0.5 bg-surface-2 border border-border rounded-full">
               {(['all', 'online', 'offline'] as const).map((s) => (
                 <button
@@ -281,24 +277,13 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
                 </button>
               ))}
             </div>
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value as SortKey)}
-              className="text-[11px] font-semibold py-1.5 pl-2.5 pr-6 rounded-full bg-surface-2 border border-border text-tx-muted focus:outline-none"
-              title="Sort members"
-            >
-              <option value="smart">Online first</option>
-              <option value="actions">Most actions</option>
-              <option value="time">Most time today</option>
-              <option value="name">Name A–Z</option>
-            </select>
-            <div className="relative">
+            <div className="relative flex-1 sm:flex-none min-w-[120px]">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-tx-subtle" />
               <input
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="Search"
-                className="w-28 pl-8 pr-2 py-1.5 text-xs rounded-full bg-surface-2 border border-border focus:outline-none text-tx"
+                className="w-full sm:w-28 pl-8 pr-2 py-1.5 text-xs rounded-full bg-surface-2 border border-border focus:outline-none text-tx"
               />
             </div>
           </div>
@@ -306,16 +291,16 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
       </div>
 
       {/* rows */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs text-tx border-collapse min-w-[640px]">
+      <div className="hidden lg:block overflow-x-auto">
+        <table className="w-full text-left text-xs text-tx border-collapse min-w-[900px]">
           <thead>
-            <tr className="text-tx-subtle text-[11px] border-b border-border bg-surface-2/50">
-              <th className="py-2.5 px-4 font-medium">Member</th>
-              <th className="py-2.5 px-3 font-medium">Status</th>
-              <th className="py-2.5 px-3 font-medium w-44">Online today</th>
-              <th className="py-2.5 px-3 font-medium">7 days</th>
-              <th className="py-2.5 px-3 font-medium">Activity today</th>
-              <th className="py-2.5 px-4" />
+            <tr className="text-tx-subtle text-[10px] uppercase tracking-wider border-b border-border bg-surface-2/50 whitespace-nowrap">
+              <th className="py-3 px-4 font-semibold">Member</th>
+              <th className="py-3 px-3 font-semibold">Status</th>
+              <th className="py-3 px-3 font-semibold w-52">Online today</th>
+              <th className="py-3 px-3 font-semibold">Last 7 days</th>
+              <th className="py-3 px-3 font-semibold">Activity today</th>
+              <th className="py-3 px-4" />
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -328,44 +313,53 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
                 const live = m.isOnline && m.onlineSince ? Math.round((now - new Date(m.onlineSince).getTime()) / 1000) : 0;
                 const today = m.todaySeconds;
                 const pct = Math.min(100, Math.round((today / DAY_TARGET) * 100));
+                const barColor = m.isOnline ? 'bg-emerald-500' : pct >= 50 ? 'bg-sky-500' : 'bg-zinc-500';
                 return (
-                  <tr key={m.id} className="hover:bg-row-hover transition cursor-pointer" onClick={() => openDetail(m)}>
-                    <td className="py-3 px-4">
+                  <tr key={m.id} className="group hover:bg-row-hover transition cursor-pointer align-middle" onClick={() => openDetail(m)}>
+                    <td className="py-4 px-4">
                       <div className="flex items-center gap-3">
-                        <Avatar m={m} />
+                        <Avatar m={m} size={40} />
                         <div className="min-w-0">
-                          <div className="font-semibold text-tx text-[13px] truncate max-w-[150px]">{m.name}</div>
-                          <span className="inline-block uppercase text-[9px] font-bold px-1.5 py-0.5 rounded bg-surface-2 border border-border text-tx-muted">{m.role}</span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-tx text-[13px] truncate max-w-[140px]">{m.name}</span>
+                            <RoleBadge role={m.role} />
+                          </div>
+                          <div className="text-[11px] text-tx-subtle truncate max-w-[200px] mt-0.5">{m.email}</div>
                         </div>
                       </div>
                     </td>
-                    <td className="py-3 px-3"><StatusBlock m={m} now={now} /></td>
-                    <td className="py-3 px-3">
-                      <div className="flex items-baseline justify-between">
-                        <span className="font-mono font-bold text-tx">{fmtDuration(today)}</span>
-                        <span className="text-[10px] text-tx-subtle">{pct}% of 8h</span>
+                    <td className="py-4 px-3"><StatusBlock m={m} now={now} /></td>
+                    <td className="py-4 px-3">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-mono font-bold text-tx text-sm">{fmtDuration(today)}</span>
+                        <span className="text-[10px] text-tx-subtle whitespace-nowrap">{pct}% of 8h</span>
                       </div>
-                      <div className="h-1.5 rounded-full bg-surface-2 border border-border mt-1.5 overflow-hidden">
-                        <div className={`h-full rounded-full ${m.isOnline ? 'bg-emerald-500' : 'bg-zinc-500'}`} style={{ width: `${pct}%` }} />
+                      <div className="h-2 rounded-full bg-surface-2 border border-border mt-1.5 overflow-hidden">
+                        <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${Math.max(pct, today > 0 ? 3 : 0)}%` }} />
                       </div>
-                      <div className="text-[10px] text-tx-subtle mt-1">
-                        {m.sessionsToday > 0 ? `${m.sessionsToday} session${m.sessionsToday > 1 ? 's' : ''} · from ${m.firstSeenToday ? new Date(m.firstSeenToday).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}` : 'Not seen today'}
-                        {live > 0 && m.isOnline ? '' : ''}
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 font-mono font-semibold text-tx-muted">{fmtDuration(m.weekSeconds)}</td>
-                    <td className="py-3 px-3">
-                      <div className="flex items-center gap-2.5 text-[11px] font-mono text-tx-muted">
-                        <span title="Leads opened" className="flex items-center gap-1"><Eye className="w-3 h-3" />{m.leadsClicked}</span>
-                        <span title="WhatsApp sent" className="flex items-center gap-1"><MessageCircle className="w-3 h-3" />{m.whatsappSent}</span>
-                        <span title="Emails sent" className="flex items-center gap-1"><Mail className="w-3 h-3" />{m.emailsSent}</span>
-                        <span title="Calls" className="flex items-center gap-1"><Phone className="w-3 h-3" />{m.callsMade}</span>
-                        <span title="Tasks done" className="flex items-center gap-1"><CheckSquare className="w-3 h-3" />{m.tasksCompleted}</span>
+                      <div className="text-[10px] text-tx-subtle mt-1.5 whitespace-nowrap">
+                        {m.sessionsToday > 0
+                          ? `${m.sessionsToday} session${m.sessionsToday > 1 ? 's' : ''} · since ${m.firstSeenToday ? new Date(m.firstSeenToday).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}`
+                          : 'Not seen today'}
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-right">
-                      <Button variant="ghost" size="sm" className="text-[11px]" onClick={(e: React.MouseEvent) => { e.stopPropagation(); openDetail(m); }}>
-                        Details
+                    <td className="py-4 px-3 whitespace-nowrap">
+                      <div className="font-mono font-bold text-tx text-sm">{fmtDuration(m.weekSeconds)}</div>
+                      <div className="text-[10px] text-tx-subtle mt-0.5">total online</div>
+                    </td>
+                    <td className="py-4 px-3">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <StatChip icon={<Eye className="w-3 h-3" />} value={m.leadsClicked} label="Leads opened" />
+                        <StatChip icon={<MessageCircle className="w-3 h-3" />} value={m.whatsappSent} label="WhatsApp sent" />
+                        <StatChip icon={<Mail className="w-3 h-3" />} value={m.emailsSent} label="Emails sent" />
+                        <StatChip icon={<Phone className="w-3 h-3" />} value={m.callsMade} label="Calls made" />
+                        <StatChip icon={<CheckSquare className="w-3 h-3" />} value={m.tasksCompleted} label="Tasks done" />
+                      </div>
+                    </td>
+                    <td className="py-4 px-4 text-right">
+                      <Button variant="ghost" size="sm" className="text-[11px] border border-border group-hover:border-tx/40" onClick={(e: React.MouseEvent) => { e.stopPropagation(); openDetail(m); }}>
+                        <span>Details</span>
+                        <ChevronRight className="w-3.5 h-3.5 ml-0.5" />
                       </Button>
                     </td>
                   </tr>
@@ -374,6 +368,76 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
             )}
           </tbody>
         </table>
+      </div>
+
+      {/* phones & tablets: one card per member */}
+      <div className="lg:hidden p-3 sm:p-4 grid gap-3 sm:grid-cols-2">
+        {loading ? (
+          <div className="col-span-full py-10 text-center text-xs text-tx-muted">Loading team…</div>
+        ) : shown.length === 0 ? (
+          <div className="col-span-full py-10 text-center text-xs text-tx-muted">No team members match.</div>
+        ) : (
+          shown.map((m) => {
+            const today = m.todaySeconds;
+            const pct = Math.min(100, Math.round((today / DAY_TARGET) * 100));
+            const barColor = m.isOnline ? 'bg-emerald-500' : pct >= 50 ? 'bg-sky-500' : 'bg-zinc-500';
+            return (
+              <div
+                key={m.id}
+                onClick={() => openDetail(m)}
+                className="rounded-2xl border border-border bg-surface-2/40 p-4 space-y-3 cursor-pointer active:bg-row-hover hover:bg-row-hover transition"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Avatar m={m} size={42} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-tx text-sm truncate max-w-[140px]">{m.name}</span>
+                        <RoleBadge role={m.role} />
+                      </div>
+                      <div className="text-[11px] text-tx-subtle truncate max-w-[200px] mt-0.5">{m.email}</div>
+                    </div>
+                  </div>
+                  <div className="flex-shrink-0 text-right">
+                    <StatusBlock m={m} now={now} />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[10px] uppercase tracking-wider text-tx-subtle font-semibold">Online today</span>
+                    <span className="text-[10px] text-tx-subtle">{pct}% of 8h</span>
+                  </div>
+                  <div className="flex items-center gap-3 mt-1">
+                    <span className="font-mono font-bold text-tx text-sm">{fmtDuration(today)}</span>
+                    <div className="h-2 flex-1 rounded-full bg-surface-2 border border-border overflow-hidden">
+                      <div className={`h-full rounded-full ${barColor}`} style={{ width: `${Math.max(pct, today > 0 ? 3 : 0)}%` }} />
+                    </div>
+                  </div>
+                  <div className="text-[10px] text-tx-subtle mt-1.5">
+                    {m.sessionsToday > 0
+                      ? `${m.sessionsToday} session${m.sessionsToday > 1 ? 's' : ''} · since ${m.firstSeenToday ? new Date(m.firstSeenToday).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}`
+                      : 'Not seen today'}
+                    {' · '}Last 7 days: <span className="font-mono font-semibold text-tx-muted">{fmtDuration(m.weekSeconds)}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  <StatChip icon={<Eye className="w-3 h-3" />} value={m.leadsClicked} label="Leads opened" />
+                  <StatChip icon={<MessageCircle className="w-3 h-3" />} value={m.whatsappSent} label="WhatsApp sent" />
+                  <StatChip icon={<Mail className="w-3 h-3" />} value={m.emailsSent} label="Emails sent" />
+                  <StatChip icon={<Phone className="w-3 h-3" />} value={m.callsMade} label="Calls made" />
+                  <StatChip icon={<CheckSquare className="w-3 h-3" />} value={m.tasksCompleted} label="Tasks done" />
+                </div>
+
+                <Button variant="ghost" size="sm" className="w-full border border-border text-[11px]" onClick={(e: React.MouseEvent) => { e.stopPropagation(); openDetail(m); }}>
+                  <span>View details</span>
+                  <ChevronRight className="w-3.5 h-3.5 ml-0.5" />
+                </Button>
+              </div>
+            );
+          })
+        )}
       </div>
 
       {/* detail modal */}
@@ -385,7 +449,7 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
                 <Avatar m={selected} size={44} />
                 <div className="min-w-0">
                   <div className="text-xs text-tx-muted font-mono truncate">{selected.email}</div>
-                  <span className="inline-block uppercase text-[9px] font-bold px-1.5 py-0.5 rounded bg-surface-1 border border-border text-tx-muted mt-1">{selected.role}</span>
+                  <div className="mt-1"><RoleBadge role={selected.role} /></div>
                 </div>
               </div>
               <StatusBlock m={selected} now={now} />
