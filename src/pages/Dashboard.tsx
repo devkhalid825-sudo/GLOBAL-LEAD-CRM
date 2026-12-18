@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useAuth } from '../auth/AuthProvider.js';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
+import { useVoiceInput } from '../lib/useVoiceInput.js';
 import { TeamPresenceCard } from '../components/team/TeamPresenceCard.js';
 import {
   Compass,
@@ -28,6 +29,7 @@ import {
   ShieldCheck,
   UserCheck,
   Briefcase,
+  Mic,
 } from 'lucide-react';
 import {
   Card,
@@ -222,6 +224,9 @@ export const DashboardPage: React.FC = () => {
       setLoadingAudit(false);
     }
   };
+
+  const titleVoice = useVoiceInput((t) => setTaskTitle((prev) => (prev ? `${prev} ${t}` : t)));
+  const notesVoice = useVoiceInput((t) => setTaskNotes((prev) => (prev ? `${prev} ${t}` : t)));
 
   const handleQuickSeed = async () => {
     setSeeding(true);
@@ -771,13 +776,23 @@ export const DashboardPage: React.FC = () => {
         title="Delegate New Sales Task"
       >
         <form onSubmit={handleCreateTask} className="space-y-4">
-          <Input
-            label="Task Title *"
-            required
-            placeholder="e.g. WhatsApp follow-up with Dubai clinic owner"
-            value={taskTitle}
-            onChange={(e) => setTaskTitle(e.target.value)}
-          />
+          <div className="space-y-1">
+            <Input
+              label="Task Title *"
+              required
+              placeholder="e.g. WhatsApp follow-up with Dubai clinic owner"
+              value={taskTitle}
+              onChange={(e) => setTaskTitle(e.target.value)}
+            />
+            <button
+              type="button"
+              onClick={titleVoice.toggle}
+              className={`pill-luxury text-[11px] inline-flex items-center gap-1.5 ${titleVoice.listening ? 'on' : ''}`}
+            >
+              <Mic className="w-3 h-3" />
+              <span>{titleVoice.listening ? 'Listening… tap to stop' : 'Speak title'}</span>
+            </button>
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Select
@@ -819,6 +834,14 @@ export const DashboardPage: React.FC = () => {
             onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setTaskNotes(e.target.value)}
             placeholder="Pitch our Google & Meta Ads services, schedule strategy meeting..."
           />
+          <button
+            type="button"
+            onClick={notesVoice.toggle}
+            className={`pill-luxury text-[11px] inline-flex items-center gap-1.5 -mt-2 ${notesVoice.listening ? 'on' : ''}`}
+          >
+            <Mic className="w-3 h-3" />
+            <span>{notesVoice.listening ? 'Listening… tap to stop' : 'Speak instructions'}</span>
+          </button>
 
           <div className="pt-2 flex justify-end gap-3 border-t border-border">
             <Button

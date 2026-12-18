@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { MailboxCard } from '../../components/email/MailboxCard.js';
 import { api } from '../../api/client.js';
 import {
   ProviderConfigDTO,
@@ -46,8 +47,9 @@ export const IntegrationsPage: React.FC = () => {
   const [showWAModal, setShowWAModal] = useState(false);
 
   // Discord
+  const [discordSaved, setDiscordSaved] = useState<string | null>(null); // masked URL stored on the server
   const [discordWebhook, setDiscordWebhook] = useState(
-    localStorage.getItem('crm_discord_webhook') || ''
+    ''
   );
   const [discordTesting, setDiscordTesting] = useState(false);
   const [discordNotice, setDiscordNotice] = useState<string | null>(null);
@@ -98,6 +100,13 @@ export const IntegrationsPage: React.FC = () => {
     } catch {}
   };
 
+  useEffect(() => {
+    api
+      .get<any>('/comms/discord')
+      .then((r: any) => setDiscordSaved((r?.data ?? r)?.connected ? (r?.data ?? r).masked : null))
+      .catch(() => {});
+  }, []);
+
   const handleTestDiscord = async () => {
     if (!discordWebhook.trim()) {
       setDiscordNotice('Please enter a Discord Webhook URL');
@@ -106,10 +115,14 @@ export const IntegrationsPage: React.FC = () => {
     setDiscordTesting(true);
     setDiscordNotice(null);
     try {
-      localStorage.setItem('crm_discord_webhook', discordWebhook.trim());
+      // Save on the server (encrypted) so alerts keep working when this browser is closed
+      await api.put('/comms/discord', { webhookUrl: discordWebhook.trim() });
       const res: any = await api.post('/comms/discord-test', {
         webhookUrl: discordWebhook.trim(),
       });
+      const st: any = await api.get('/comms/discord');
+      setDiscordSaved(st?.masked || st?.data?.masked || 'saved');
+      setDiscordWebhook('');
       setDiscordNotice('✅ ' + (res?.message || 'Discord ping sent successfully!'));
     } catch (err: any) {
       setDiscordNotice('❌ ' + (err.message || 'Discord test failed'));
@@ -402,8 +415,8 @@ export const IntegrationsPage: React.FC = () => {
                     <p className="text-xs text-tx-muted">Real-time alerts for Hot Leads &amp; Deals</p>
                   </div>
                 </div>
-                <Pill active={!!discordWebhook} className="text-[10px]">
-                  {discordWebhook ? 'Webhook Set' : 'Not Configured'}
+                <Pill active={!!discordSaved} className="text-[10px]">
+                  {discordSaved ? 'Connected' : 'Not Configured'}
                 </Pill>
               </div>
 
@@ -415,7 +428,7 @@ export const IntegrationsPage: React.FC = () => {
                   type="text"
                   value={discordWebhook}
                   onChange={(e) => setDiscordWebhook(e.target.value)}
-                  placeholder="https://discord.com/api/webhooks/..."
+                  placeholder={discordSaved ? `Connected: ${discordSaved} (paste a new URL to replace)` : "https://discord.com/api/webhooks/..."}
                   className="w-full px-3 py-2 text-xs bg-surface-1 border border-border rounded-btn focus:outline-none focus:ring-1 focus:ring-tx mono"
                 />
                 <p className="text-[11px] text-tx-subtle">
@@ -442,6 +455,8 @@ export const IntegrationsPage: React.FC = () => {
                 </Button>
               </div>
             </Card>
+
+            <MailboxCard />
 
             {/* 3. FACEBOOK & META PIXEL */}
             <Card className="p-6 space-y-4">

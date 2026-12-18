@@ -35,6 +35,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
   const isAdmin = user?.role === 'admin';
 
   const baseNav = [
+    { label: 'My portal', to: '/portal', icon: UserCog, badge: 'Mine' },
     { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
     { label: 'Lead finder', to: '/finder', icon: Compass, badge: 'Grid 2km' },
     { label: 'All leads', to: '/leads', icon: Users, badge: 'Meta' },
@@ -42,6 +43,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
     { label: 'WhatsApp applied', to: '/leads?status=contacted_whatsapp', icon: MessageCircle, badge: 'WA' },
     { label: 'Email applied', to: '/leads?status=contacted_email', icon: Mail, badge: 'Email' },
     { label: 'Paused leads', to: '/leads?status=paused', icon: PauseCircle, badge: 'Hold' },
+    { label: 'Social leads', to: '/social', icon: Radio, badge: 'Reddit/X' },
     { label: 'Meetings & calls', to: '/meetings', icon: Calendar, badge: 'Meet' },
     { label: 'Proposals & deals', to: '/proposals', icon: FileText },
     { label: 'Unified inbox', to: '/inbox', icon: Inbox },

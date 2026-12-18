@@ -11,6 +11,14 @@ export default defineConfig({
       '@lead-crm/shared': path.resolve(__dirname, './src/shared'),
     },
   },
+  build: {
+    sourcemap: false, // never ship source maps
+    minify: 'esbuild',
+  },
+  esbuild: {
+    drop: ['console', 'debugger'],
+    legalComments: 'none',
+  },
   server: {
     port: 5173,
     proxy: {

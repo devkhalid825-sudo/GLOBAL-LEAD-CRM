@@ -35,6 +35,7 @@ export const LeadDetailPage: React.FC = () => {
   const navigate = useNavigate();
 
   const [lead, setLead] = useState<any | null>(null);
+  const [copiedLink, setCopiedLink] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -594,31 +595,51 @@ export const LeadDetailPage: React.FC = () => {
                 Research &amp; hiring intent
               </span>
               <div className="space-y-1.5">
-                <a
-                  href={`https://www.linkedin.com/search/results/companies/?keywords=${encodeURIComponent(lead.name)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full px-3 py-2 bg-surface-2 hover:border-tx-muted text-tx border border-border rounded-btn flex items-center justify-between text-xs transition"
-                >
-                  <span className="flex items-center gap-2">
-                    <User className="w-3.5 h-3.5 text-tx-subtle" />
-                    <span>Company on LinkedIn</span>
-                  </span>
-                  <ExternalLink className="w-3 h-3 text-tx-subtle" />
-                </a>
-
-                <a
-                  href={`https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(lead.name)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full px-3 py-2 bg-surface-2 hover:border-tx-muted text-tx border border-border rounded-btn flex items-center justify-between text-xs transition"
-                >
-                  <span className="flex items-center gap-2">
-                    <Briefcase className="w-3.5 h-3.5 text-tx-subtle" />
-                    <span>Active hiring jobs</span>
-                  </span>
-                  <ExternalLink className="w-3 h-3 text-tx-subtle" />
-                </a>
+                {[
+                  {
+                    key: 'company',
+                    label: 'Company on LinkedIn',
+                    icon: <User className="w-3.5 h-3.5 text-tx-subtle" />,
+                    url: `https://www.linkedin.com/search/results/companies/?keywords=${encodeURIComponent(lead.name)}`,
+                  },
+                  {
+                    key: 'jobs',
+                    label: 'Active hiring jobs',
+                    icon: <Briefcase className="w-3.5 h-3.5 text-tx-subtle" />,
+                    url: `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(lead.name)}`,
+                  },
+                ].map((item) => (
+                  <div key={item.key} className="flex items-stretch gap-1.5">
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex-1 min-w-0 px-3 py-2 bg-surface-2 hover:border-tx-muted text-tx border border-border rounded-btn flex items-center justify-between text-xs transition"
+                    >
+                      <span className="flex items-center gap-2">
+                        {item.icon}
+                        <span>{item.label}</span>
+                      </span>
+                      <ExternalLink className="w-3 h-3 text-tx-subtle" />
+                    </a>
+                    <button
+                      type="button"
+                      title="Copy link (open in any browser)"
+                      onClick={() => {
+                        navigator.clipboard.writeText(item.url);
+                        setCopiedLink(item.key);
+                        setTimeout(() => setCopiedLink(null), 1500);
+                      }}
+                      className="px-2.5 bg-surface-2 hover:border-tx-muted text-tx-subtle hover:text-tx border border-border rounded-btn text-[11px] flex items-center gap-1 transition"
+                    >
+                      <Copy className="w-3 h-3" />
+                      {copiedLink === item.key ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                ))}
+                <p className="text-[10px] text-tx-subtle leading-snug">
+                  Not signed in to LinkedIn here? Copy the link and open it in any browser where you are logged in.
+                </p>
               </div>
             </div>
           </Card>

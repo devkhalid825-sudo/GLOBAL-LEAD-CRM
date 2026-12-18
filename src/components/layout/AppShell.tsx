@@ -4,6 +4,7 @@ import { Sidebar } from './Sidebar.js';
 import { Topbar } from './Topbar.js';
 import { AiCopilotModal } from '../ai/AiCopilotModal.js';
 import { api } from '../../api/client.js';
+import { IncomingCall } from '../call/IncomingCall.js';
 
 export const AppShell: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -55,6 +56,9 @@ export const AppShell: React.FC = () => {
 
       {/* Floating Global AI Sales Copilot */}
       <AiCopilotModal />
+
+      {/* Rings + Accept/Decline for incoming team calls */}
+      <IncomingCall />
     </div>
   );
 };

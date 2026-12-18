@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, Eye, MessageCircle, Phone, CheckSquare, Search, Clock, LogIn, Settings2 } from 'lucide-react';
+import { Activity, Eye, MessageCircle, Phone, CheckSquare, Search, Clock, LogIn, Settings2, Mail, Trophy, Flame } from 'lucide-react';
 import { api } from '../../api/client.js';
 import { Card, Button, Modal } from '../ui/index.js';
 import { fmtAgo, fmtDuration, fmtWhen } from '../../lib/duration.js';
@@ -40,6 +40,9 @@ interface Summary {
 }
 
 const DAY_TARGET = 8 * 3600;
+const actionsOf = (m: Pick<Member, 'leadsClicked' | 'whatsappSent' | 'emailsSent' | 'callsMade' | 'tasksCompleted'>) =>
+  m.leadsClicked + m.whatsappSent + m.emailsSent + m.callsMade + m.tasksCompleted;
+type SortKey = 'smart' | 'actions' | 'time' | 'name';
 const hue = (s: string) => {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
@@ -114,6 +117,7 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
   const [role, setRole] = useState<'all' | 'sales' | 'manager' | 'admin' | 'viewer'>('all');
   const [status, setStatus] = useState<'all' | 'online' | 'offline'>('all');
   const [q, setQ] = useState('');
+  const [sort, setSort] = useState<SortKey>('smart');
   const [selected, setSelected] = useState<Member | null>(null);
   const [history, setHistory] = useState<any | null>(null);
   const [activities, setActivities] = useState<any[]>([]);
@@ -166,8 +170,19 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
       .filter((m) => role === 'all' || m.role === role)
       .filter((m) => status === 'all' || (status === 'online' ? m.isOnline : !m.isOnline))
       .filter((m) => !term || m.name.toLowerCase().includes(term) || m.email.toLowerCase().includes(term))
-      .sort((a, b) => Number(b.isOnline) - Number(a.isOnline) || b.todaySeconds - a.todaySeconds);
-  }, [members, role, status, q]);
+      .sort((a, b) => {
+        if (sort === 'actions') return actionsOf(b) - actionsOf(a);
+        if (sort === 'time') return b.todaySeconds - a.todaySeconds;
+        if (sort === 'name') return a.name.localeCompare(b.name);
+        return Number(b.isOnline) - Number(a.isOnline) || b.todaySeconds - a.todaySeconds;
+      });
+  }, [members, role, status, q, sort]);
+
+  const leaders = useMemo(
+    () => [...members].filter((m) => actionsOf(m) > 0).sort((a, b) => actionsOf(b) - actionsOf(a)).slice(0, 3),
+    [members]
+  );
+  const teamActions = members.reduce((n, m) => n + actionsOf(m), 0);
 
   const count = (r: string) => members.filter((m) => m.role === r).length;
   const teamToday = members.reduce((s, m) => s + m.todaySeconds, 0);
@@ -203,7 +218,7 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
           </Link>
         </div>
 
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
             <div className="text-2xl font-bold text-emerald-500 leading-none">{summary?.activeNow ?? online}</div>
             <div className="text-[11px] text-tx-muted mt-1">Online now</div>
@@ -216,7 +231,36 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
             <div className="text-2xl font-bold text-tx leading-none">{fmtDuration(teamToday)}</div>
             <div className="text-[11px] text-tx-muted mt-1">Team time today</div>
           </div>
+          <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-3">
+            <div className="text-2xl font-bold text-indigo-400 leading-none">{teamActions}</div>
+            <div className="text-[11px] text-tx-muted mt-1">Actions today</div>
+          </div>
         </div>
+
+        {leaders.length > 0 && (
+          <div className="rounded-xl border border-amber-500/25 bg-gradient-to-r from-amber-500/10 to-transparent p-3">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-amber-500 mb-2">
+              <Trophy className="w-3.5 h-3.5" /> Top performers today
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {leaders.map((m, i) => (
+                <button
+                  key={m.id}
+                  onClick={() => openDetail(m)}
+                  className="flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-surface-1 border border-border hover:border-amber-500/50 transition"
+                >
+                  <span className="text-sm">{['🥇', '🥈', '🥉'][i]}</span>
+                  <Avatar m={m} size={24} />
+                  <span className="text-xs font-semibold text-tx">{m.name.split(' ')[0]}</span>
+                  <span className="flex items-center gap-0.5 text-[11px] font-mono text-amber-500">
+                    <Flame className="w-3 h-3" />
+                    {actionsOf(m)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -237,6 +281,17 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
                 </button>
               ))}
             </div>
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value as SortKey)}
+              className="text-[11px] font-semibold py-1.5 pl-2.5 pr-6 rounded-full bg-surface-2 border border-border text-tx-muted focus:outline-none"
+              title="Sort members"
+            >
+              <option value="smart">Online first</option>
+              <option value="actions">Most actions</option>
+              <option value="time">Most time today</option>
+              <option value="name">Name A–Z</option>
+            </select>
             <div className="relative">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-tx-subtle" />
               <input
@@ -303,6 +358,7 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
                       <div className="flex items-center gap-2.5 text-[11px] font-mono text-tx-muted">
                         <span title="Leads opened" className="flex items-center gap-1"><Eye className="w-3 h-3" />{m.leadsClicked}</span>
                         <span title="WhatsApp sent" className="flex items-center gap-1"><MessageCircle className="w-3 h-3" />{m.whatsappSent}</span>
+                        <span title="Emails sent" className="flex items-center gap-1"><Mail className="w-3 h-3" />{m.emailsSent}</span>
                         <span title="Calls" className="flex items-center gap-1"><Phone className="w-3 h-3" />{m.callsMade}</span>
                         <span title="Tasks done" className="flex items-center gap-1"><CheckSquare className="w-3 h-3" />{m.tasksCompleted}</span>
                       </div>
@@ -413,9 +469,14 @@ export const TeamPresenceCard: React.FC<{ className?: string }> = ({ className =
             )}
 
             <div className="flex items-center justify-between pt-3 border-t border-border">
-              <Link to="/console/users" className="text-xs text-tx-muted hover:text-tx flex items-center gap-1.5">
-                <Settings2 className="w-3.5 h-3.5" /> Change role / account
-              </Link>
+              <div className="flex items-center gap-4">
+                <Link to={`/portal?userId=${selected.id}`} className="text-xs font-semibold text-emerald-500 hover:underline flex items-center gap-1.5">
+                  <Eye className="w-3.5 h-3.5" /> View {selected.name.split(' ')[0]}'s portal
+                </Link>
+                <Link to="/console/users" className="text-xs text-tx-muted hover:text-tx flex items-center gap-1.5">
+                  <Settings2 className="w-3.5 h-3.5" /> Change role / account
+                </Link>
+              </div>
               <Button variant="primary" size="sm" onClick={() => setSelected(null)}>Close</Button>
             </div>
           </div>

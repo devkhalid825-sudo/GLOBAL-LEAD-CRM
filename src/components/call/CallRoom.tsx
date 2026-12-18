@@ -14,6 +14,7 @@ import {
   Users,
   ShieldCheck,
   AlertCircle,
+  FileText,
 } from 'lucide-react';
 import { getAccessToken } from '../../api/client.js';
 import { getSocketBase, roomUrl } from '../../lib/socketBase.js';
@@ -26,6 +27,15 @@ interface CallRoomProps {
   /** Name shown to others when not signed in */
   guestName?: string;
   onLeave: () => void;
+  /** Called once when the user leaves, with what happened in the call (used to save a meeting draft). */
+  onEnd?: (summary: CallSummary) => void;
+}
+
+export interface CallSummary {
+  roomId: string;
+  durationSec: number;
+  participants: string[];
+  notes: string;
 }
 
 interface RemotePeer {
@@ -42,11 +52,29 @@ const VideoTile: React.FC<{
   mirror?: boolean;
   videoOff?: boolean;
   status?: string;
-}> = ({ stream, name, muted, mirror, videoOff, status }) => {
+  onAudioBlocked?: () => void;
+}> = ({ stream, name, muted, mirror, videoOff, status, onAudioBlocked }) => {
   const ref = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
   useEffect(() => {
-    if (ref.current && ref.current.srcObject !== stream) ref.current.srcObject = stream;
+    const el = ref.current;
+    if (!el) return;
+    if (el.srcObject !== stream) el.srcObject = stream;
+    el.play().catch(() => {});
   }, [stream]);
+  // Remote voice plays through a dedicated <audio> element (independent of the video track, so
+  // audio never depends on whether the other side has a camera). The <video> stays muted.
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || muted) return;
+    if (el.srcObject !== stream) el.srcObject = stream;
+    const tryPlay = () => {
+      el.play().catch(() => onAudioBlocked?.());
+    };
+    tryPlay();
+    stream?.addEventListener('addtrack', tryPlay);
+    return () => stream?.removeEventListener('addtrack', tryPlay);
+  }, [stream, muted, onAudioBlocked]);
   const initials = name
     .split(' ')
     .map((p) => p[0])
@@ -59,9 +87,10 @@ const VideoTile: React.FC<{
         ref={ref}
         autoPlay
         playsInline
-        muted={muted}
+        muted
         className={`w-full h-full object-cover ${mirror ? '-scale-x-100' : ''} ${videoOff ? 'opacity-0' : ''}`}
       />
+      {!muted && <audio ref={audioRef} autoPlay />}
       {(videoOff || !stream) && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="w-16 h-16 rounded-full bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 flex items-center justify-center text-xl font-bold">
@@ -77,7 +106,7 @@ const VideoTile: React.FC<{
   );
 };
 
-export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, guestName, onLeave }) => {
+export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, guestName, onLeave: onLeaveProp, onEnd }) => {
   const socketRef = useRef<Socket | null>(null);
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const localRef = useRef<MediaStream | null>(null);
@@ -95,6 +124,39 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
   const [copied, setCopied] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [attempt, setAttempt] = useState(0);
+  const [notes, setNotes] = useState('');
+  const [showNotes, setShowNotes] = useState(false);
+  const seenNamesRef = useRef<Set<string>>(new Set());
+  const secondsRef = useRef(0);
+  const notesRef = useRef('');
+  const endedRef = useRef(false);
+  useEffect(() => {
+    notesRef.current = notes;
+  }, [notes]);
+  useEffect(() => {
+    secondsRef.current = seconds;
+  }, [seconds]);
+  useEffect(() => {
+    peers.forEach((p) => p.name && seenNamesRef.current.add(p.name));
+  }, [peers]);
+  const onLeave = () => {
+    if (!endedRef.current) {
+      endedRef.current = true;
+      onEnd?.({
+        roomId,
+        durationSec: secondsRef.current,
+        participants: Array.from(seenNamesRef.current),
+        notes: notesRef.current,
+      });
+    }
+    onLeaveProp();
+  };
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const onAudioBlocked = useCallback(() => setAudioBlocked(true), []);
+  const enableSound = () => {
+    document.querySelectorAll('video, audio').forEach((v) => (v as HTMLMediaElement).play().catch(() => {}));
+    setAudioBlocked(false);
+  };
 
   const upsertPeer = useCallback((id: string, patch: Partial<RemotePeer>) => {
     setPeers((prev) => {
@@ -106,10 +168,31 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
     });
   }, []);
 
+  // Per-peer serialised signalling (offers/answers/candidates must be applied in order)
+  const queuesRef = useRef<Map<string, Promise<void>>>(new Map());
+  const offererRef = useRef<Set<string>>(new Set());
+  const restartsRef = useRef<Map<string, number>>(new Map());
+  const peerStreamsRef = useRef<Map<string, MediaStream>>(new Map());
+
   const removePeer = useCallback((id: string) => {
     pcsRef.current.get(id)?.close();
     pcsRef.current.delete(id);
+    peerStreamsRef.current.delete(id);
+    queuesRef.current.delete(id);
+    offererRef.current.delete(id);
+    restartsRef.current.delete(id);
     setPeers((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
+
+  const sendOffer = useCallback(async (id: string, iceRestart = false) => {
+    const pc = pcsRef.current.get(id);
+    if (!pc) return;
+    try {
+      const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+      await pc.setLocalDescription(offer);
+      socketRef.current?.emit('signal', { to: id, data: { sdp: pc.localDescription } });
+    } catch {}
   }, []);
 
   const createPeer = useCallback(
@@ -121,22 +204,49 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
       upsertPeer(id, { name });
 
       localRef.current?.getTracks().forEach((t) => pc.addTrack(t, localRef.current!));
-      // make sure a video sender exists so screen-share can replaceTrack later
+      // Always negotiate both audio and video so we can RECEIVE even if we have no mic/camera
+      // (and so screen-share can replaceTrack later).
+      if (!localRef.current?.getAudioTracks().length) pc.addTransceiver('audio', { direction: 'recvonly' });
       if (!localRef.current?.getVideoTracks().length) pc.addTransceiver('video', { direction: 'sendrecv' });
 
       pc.onicecandidate = (e) => {
         if (e.candidate) socketRef.current?.emit('signal', { to: id, data: { candidate: e.candidate } });
       };
       pc.ontrack = (e) => {
-        upsertPeer(id, { stream: e.streams[0] || new MediaStream([e.track]) });
+        // Keep ONE MediaStream per peer and add every incoming track to it. Previously a track
+        // without an associated stream replaced the whole stream, which silently dropped the
+        // other track (typically the audio) -> "my voice goes but I hear nothing" / one-way audio.
+        let stream = peerStreamsRef.current.get(id);
+        if (!stream) {
+          stream = new MediaStream();
+          peerStreamsRef.current.set(id, stream);
+        }
+        if (!stream.getTracks().some((t) => t.id === e.track.id)) stream.addTrack(e.track);
+        upsertPeer(id, { stream });
       };
       pc.onconnectionstatechange = () => {
         upsertPeer(id, { state: pc.connectionState });
-        if (pc.connectionState === 'failed') pc.restartIce?.();
+        if (pc.connectionState === 'disconnected') {
+          // brief network blips often self-heal; if not, kick an ICE restart
+          setTimeout(() => {
+            if (pc.connectionState === 'disconnected' && offererRef.current.has(id)) sendOffer(id, true);
+          }, 4000);
+        }
+        if (pc.connectionState === 'failed') {
+          // Try up to 3 ICE restarts. Only the original offerer re-offers; the other side asks it to.
+          const n = restartsRef.current.get(id) || 0;
+          if (n < 3) {
+            restartsRef.current.set(id, n + 1);
+            if (offererRef.current.has(id)) sendOffer(id, true);
+            else socketRef.current?.emit('signal', { to: id, data: { restart: true } });
+          }
+        } else if (pc.connectionState === 'connected') {
+          restartsRef.current.delete(id);
+        }
       };
       return pc;
     },
-    [upsertPeer]
+    [upsertPeer, sendOffer]
   );
 
   // ---- join room ----
@@ -145,31 +255,40 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
     setError(null);
 
     (async () => {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setError('Camera/microphone are not available. Open the CRM over HTTPS (or localhost).');
-        return;
-      }
+      // Join must never be blocked by device permissions: if mic/camera are unavailable or denied
+      // we still enter the room as a listener so the other side sees us and we can hear them.
       let stream: MediaStream | null = null;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-      } catch {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setError('Camera/microphone are not available (open the CRM over HTTPS). Joined as listener only.');
+        setHasCamera(false);
+        setCamOn(false);
+        setMicOn(false);
+      } else {
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          setHasCamera(false);
-          setCamOn(false);
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
         } catch {
-          setError('Microphone permission is required to join the call.');
-          return;
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            setHasCamera(false);
+            setCamOn(false);
+          } catch {
+            setError('Microphone permission was denied, so others cannot hear you. Allow it in the browser address bar and press Retry. You can still hear them.');
+            setHasCamera(false);
+            setCamOn(false);
+            setMicOn(false);
+          }
         }
       }
       if (cancelled) {
-        stream.getTracks().forEach((t) => t.stop());
+        stream?.getTracks().forEach((t) => t.stop());
         return;
       }
-      if (voiceOnly) stream.getVideoTracks().forEach((t) => (t.enabled = false));
-      localRef.current = stream;
-      cameraTrackRef.current = stream.getVideoTracks()[0] || null;
-      setLocalStream(stream);
+      if (stream) {
+        if (voiceOnly) stream.getVideoTracks().forEach((t) => (t.enabled = false));
+        localRef.current = stream;
+        cameraTrackRef.current = stream.getVideoTracks()[0] || null;
+        setLocalStream(stream);
+      }
 
       const socket = io(`${getSocketBase()}/calls`, {
         auth: { token: getAccessToken(), guestName: guestName || '' },
@@ -196,12 +315,9 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
           setJoined(true);
           // we are the newcomer: send offers to everyone already inside
           for (const p of res.peers as Array<{ socketId: string; name: string }>) {
-            const pc = createPeer(p.socketId, p.name);
-            try {
-              const offer = await pc.createOffer();
-              await pc.setLocalDescription(offer);
-              socket.emit('signal', { to: p.socketId, data: { sdp: pc.localDescription } });
-            } catch {}
+            createPeer(p.socketId, p.name);
+            offererRef.current.add(p.socketId);
+            await sendOffer(p.socketId);
           }
         });
       });
@@ -210,20 +326,26 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
         createPeer(p.socketId, p.name); // wait for their offer
       });
 
-      socket.on('signal', async ({ from, data }: { from: string; data: any }) => {
+      socket.on('signal', ({ from, data }: { from: string; data: any }) => {
         const pc = createPeer(from, 'Guest');
-        try {
-          if (data.sdp) {
-            await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
-            if (data.sdp.type === 'offer') {
-              const answer = await pc.createAnswer();
-              await pc.setLocalDescription(answer);
-              socket.emit('signal', { to: from, data: { sdp: pc.localDescription } });
+        const prev = queuesRef.current.get(from) || Promise.resolve();
+        const next = prev.then(async () => {
+          try {
+            if (data.restart) {
+              if (offererRef.current.has(from)) await sendOffer(from, true);
+            } else if (data.sdp) {
+              await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+              if (data.sdp.type === 'offer') {
+                const answer = await pc.createAnswer();
+                await pc.setLocalDescription(answer);
+                socket.emit('signal', { to: from, data: { sdp: pc.localDescription } });
+              }
+            } else if (data.candidate) {
+              await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
             }
-          } else if (data.candidate) {
-            await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
-          }
-        } catch {}
+          } catch {}
+        });
+        queuesRef.current.set(from, next);
       });
 
       socket.on('peer-left', ({ socketId }: { socketId: string }) => removePeer(socketId));
@@ -236,6 +358,10 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
       socketRef.current = null;
       pcsRef.current.forEach((pc) => pc.close());
       pcsRef.current.clear();
+      peerStreamsRef.current.clear();
+      queuesRef.current.clear();
+      offererRef.current.clear();
+      restartsRef.current.clear();
       localRef.current?.getTracks().forEach((t) => t.stop());
       localRef.current = null;
     };
@@ -388,11 +514,21 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
         </div>
       )}
 
+      {audioBlocked && (
+        <button
+          type="button"
+          onClick={enableSound}
+          className="mx-4 mt-3 py-2 rounded-xl bg-amber-500 text-black text-sm font-semibold hover:bg-amber-400"
+        >
+          🔇 Click here to turn on sound
+        </button>
+      )}
+
       {/* grid */}
       <div className={`flex-1 overflow-y-auto p-4 grid ${cols} gap-3 content-center`}>
         <VideoTile stream={localStream} name="You" muted mirror={!sharing} videoOff={!camOn && !sharing} />
         {peers.map((p) => (
-          <VideoTile key={p.id} stream={p.stream} name={p.name} status={p.state} />
+          <VideoTile key={p.id} stream={p.stream} name={p.name} status={p.state} onAudioBlocked={onAudioBlocked} />
         ))}
         {peers.length === 0 && joined && (
           <div className="col-span-full text-center text-xs text-white/50 py-4">
@@ -400,6 +536,17 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
           </div>
         )}
       </div>
+
+      {showNotes && (
+        <div className="px-4 pb-3">
+          <textarea
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Meeting notes — saved automatically as a draft when you leave…"
+            className="w-full h-24 rounded-xl bg-zinc-900 border border-white/15 p-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+          />
+        </div>
+      )}
 
       {/* controls */}
       <div className="flex items-center justify-center gap-3 py-4 border-t border-white/10 bg-black/60">
@@ -411,6 +558,9 @@ export const CallRoom: React.FC<CallRoomProps> = ({ roomId, title, voiceOnly, gu
         </CtrlBtn>
         <CtrlBtn on={!sharing} onClick={toggleShare} label={sharing ? 'Stop sharing' : 'Share screen'}>
           <MonitorUp className="w-5 h-5" />
+        </CtrlBtn>
+        <CtrlBtn on={!showNotes} onClick={() => setShowNotes((v) => !v)} label="Meeting notes (saved as draft)">
+          <FileText className="w-5 h-5" />
         </CtrlBtn>
         <CtrlBtn onClick={copyLink} label="Copy invite link">
           {copied ? <Check className="w-5 h-5 text-emerald-400" /> : <Copy className="w-5 h-5" />}

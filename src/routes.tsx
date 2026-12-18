@@ -4,6 +4,7 @@ import { RequireRole } from './auth/RequireRole.js';
 import { AppShell } from './components/layout/AppShell.js';
 import { LoginPage } from './auth/LoginPage.js';
 import { DashboardPage } from './pages/Dashboard.js';
+import { MyPortalPage } from './pages/MyPortal.js';
 
 // Operational Pages (Phase 2, Phase 3, Phase 4 & Phase 5)
 import { LeadFinderPage } from './pages/LeadFinder.js';
@@ -14,6 +15,7 @@ import { ReportsPage } from './pages/Reports.js';
 import { InboxPage } from './pages/Inbox.js';
 import { FollowupsPage } from './pages/Followups.js';
 import { MeetingsPage } from './pages/Meetings.js';
+import { SocialLeadsPage } from './pages/SocialLeads.js';
 import { ProposalsPage } from './pages/Proposals.js';
 import { PublicProposalPage } from './pages/PublicProposal.js';
 import { WhatsAppWebPage } from './pages/WhatsAppWeb.js';
@@ -46,6 +48,7 @@ export const AppRoutes: React.FC = () => {
       >
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="dashboard" element={<DashboardPage />} />
+        <Route path="portal" element={<MyPortalPage />} />
         <Route path="finder" element={<LeadFinderPage />} />
         <Route path="leads" element={<LeadsPage />} />
         <Route path="leads/:id" element={<LeadDetailPage />} />
@@ -53,6 +56,7 @@ export const AppRoutes: React.FC = () => {
         <Route path="inbox" element={<InboxPage />} />
         <Route path="chat" element={<ChatPage />} />
         <Route path="meetings" element={<MeetingsPage />} />
+        <Route path="social" element={<SocialLeadsPage />} />
         <Route path="proposals" element={<ProposalsPage />} />
         <Route path="followups" element={<FollowupsPage />} />
         <Route path="reports" element={<ReportsPage />} />

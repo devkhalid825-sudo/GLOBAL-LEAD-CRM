@@ -33,6 +33,7 @@ import { Button, Input, Modal } from '../components/ui/index.js';
 import { VoiceNotePlayer } from '../components/timeline/VoiceNoteRecorder.js';
 import { PhoneDialerModal } from '../components/leads/PhoneDialerModal.js';
 import { CallRoom } from '../components/call/CallRoom.js';
+import { saveCallDraft } from '../lib/callDraft.js';
 import { getSocketBase, newRoomCode, roomCodeFromUrl, roomUrl as buildRoomUrl } from '../lib/socketBase.js';
 
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '🔥', '🚀', '🎉', '👏', '💯', '🤝', '📞', '💬', '💼', '⚡', '🏢', '🎯', '✨', '🙏', '🙌', '😍', '🤩'];
@@ -436,6 +437,7 @@ export const ChatPage: React.FC = () => {
     const link = buildRoomUrl(roomCode);
     const title = mode === 'voice' ? `📞 Voice call in #${activeConv.name || 'thread'}` : `📹 Video meeting in #${activeConv.name || 'thread'}`;
     setActiveCall({ mode, roomCode, title });
+    socket?.emit('call_invite', { conversationId: activeConv.id, roomCode, mode, title });
     try {
       await postRaw({ type: 'meet_invite', callMode: mode, title, link, roomCode, startedBy: user?.name || 'CRM Team', startedAt: new Date().toISOString() });
     } catch {
@@ -574,12 +576,14 @@ export const ChatPage: React.FC = () => {
   const ConvButton: React.FC<{ conv: any }> = ({ conv }) => {
     const sel = activeConv?.id === conv.id;
     return (
-      <button
+      <div
+        role="button"
+        tabIndex={0}
         onClick={() => {
           setActiveConv(conv);
           setMobileShowChat(true);
         }}
-        className={`w-full text-left px-2.5 py-1.5 rounded-md text-[13px] flex items-center gap-2 transition ${
+        className={`group w-full text-left px-2.5 py-1.5 rounded-md text-[13px] flex items-center gap-2 transition cursor-pointer ${
           sel ? 'bg-white/10 text-tx font-semibold' : 'text-tx-muted hover:bg-white/5 hover:text-tx'
         }`}
       >
@@ -591,7 +595,36 @@ export const ChatPage: React.FC = () => {
           <Hash className="w-4 h-4 text-tx-subtle flex-shrink-0" />
         )}
         <span className="truncate flex-1">{conv.name || 'untitled'}</span>
-      </button>
+        <span className="hidden group-hover:flex items-center gap-0.5 flex-shrink-0">
+          {conv.type !== 'direct' && (
+            <button
+              type="button"
+              title="Rename channel"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveConv(conv);
+                setEditThreadName(conv.name || '');
+                setShowEditThreadModal(true);
+              }}
+              className="p-1 text-tx-subtle hover:text-tx rounded"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            title="Delete"
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveConv(conv);
+              setShowDeleteThreadModal(true);
+            }}
+            className="p-1 text-tx-subtle hover:text-red-400 rounded"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </span>
+      </div>
     );
   };
 
@@ -1191,7 +1224,7 @@ export const ChatPage: React.FC = () => {
 
       {activeCall && (
         <div className="fixed inset-0 z-[100] bg-black">
-          <CallRoom roomId={activeCall.roomCode} title={activeCall.title} voiceOnly={activeCall.mode === 'voice'} onLeave={() => setActiveCall(null)} />
+          <CallRoom roomId={activeCall.roomCode} title={activeCall.title} voiceOnly={activeCall.mode === 'voice'} onEnd={(s) => saveCallDraft(s, activeCall.title.replace(/^[^\w#]+/, ''))} onLeave={() => setActiveCall(null)} />
         </div>
       )}
     </div>
